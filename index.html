@@ -168,69 +168,6 @@
       font-weight: 700;
     }
 
-    .btn-ai-status {
-      min-height: 32px;
-      padding: 0 10px;
-      border-radius: 999px;
-      background: rgba(245, 158, 11, 0.16);
-      border: 1px solid rgba(245, 158, 11, 0.5);
-      color: #fcd34d;
-      font-size: 0.74rem;
-      font-weight: 700;
-      white-space: nowrap;
-    }
-
-    .btn-ai-status.active {
-      background: rgba(16, 185, 129, 0.16);
-      border-color: rgba(16, 185, 129, 0.55);
-      color: #6ee7b7;
-    }
-
-    .ai-config-panel {
-      padding: 10px 16px 12px;
-      background: #0f172a;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .ai-config-inner {
-      max-width: 680px;
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .ai-config-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 4px 10px;
-      font-size: 0.8rem;
-      color: #cbd5e1;
-      line-height: 1.35;
-    }
-
-    .ai-key-link {
-      color: #38bdf8;
-      font-weight: 700;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-
-    .ai-key-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .ai-key-row .text-input {
-      min-width: 0;
-      flex: 1;
-      min-height: 38px;
-      font-size: 0.84rem;
-    }
-
     /* Preset Strip */
     .preset-strip {
       padding: 10px 16px 12px;
@@ -1149,12 +1086,11 @@
         </svg>
         <div class="brand-text">
           <h1>DocScan PDF</h1>
-          <span class="subtitle">Escáner local • v9 • IA</span>
+          <span class="subtitle">Escáner local • v10</span>
         </div>
       </div>
 
       <div class="top-actions">
-        <button id="aiStatusBtn" type="button" class="btn-ai-status" title="Configurar IA de recorte">IA: Configurar</button>
         <span id="pageCountBadge" class="badge-count" aria-live="polite">0 págs</span>
         <button id="installBtn" type="button" class="btn-install hidden">Instalar</button>
         <button id="clearAllBtn" type="button" class="btn-icon hidden" title="Vaciar todo" aria-label="Vaciar todas las páginas">
@@ -1162,21 +1098,6 @@
         </button>
       </div>
     </header>
-
-    <!-- One-time AI Key Setup Panel (auto-hides once saved) -->
-    <section id="aiConfigPanel" class="ai-config-panel" aria-label="Configurar recorte con IA">
-      <div class="ai-config-inner">
-        <div class="ai-config-head">
-          <span><strong>Recorte con IA:</strong> pega una sola vez tu clave gratis de Gemini (o ChatGPT)</span>
-          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-key-link">Obtener clave gratis &rarr;</a>
-        </div>
-        <div class="ai-key-row">
-          <input id="aiKeyInput" type="password" class="text-input" placeholder="Clave AIza... (Gemini) o sk-... (ChatGPT)" autocomplete="off">
-          <button id="saveAiKeyBtn" type="button" class="btn-primary btn-sm">Guardar</button>
-          <button id="clearAiKeyBtn" type="button" class="btn-secondary btn-sm hidden">Borrar</button>
-        </div>
-      </div>
-    </section>
 
     <!-- Automatic Filter Preset Strip -->
     <section class="preset-strip" aria-label="Filtro automático para nuevas páginas">
@@ -1211,7 +1132,7 @@
           </svg>
         </div>
         <h2>Escanea y une en PDF al instante</h2>
-        <p>Sube tus fotos o usa la cámara. Recortamos los bordes del documento y aclaramos las letras automáticamente.</p>
+        <p>Sube tus fotos o usa la cámara. Conservamos tu imagen completa y aclaramos las letras automáticamente.</p>
         <div class="empty-cta-group">
           <label id="emptyGalleryLabel" class="btn-primary file-trigger">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
@@ -1270,7 +1191,6 @@
       </div>
 
       <div id="cropToolbar" class="crop-toolbar hidden">
-        <button id="autoCropBtn" type="button" class="btn-secondary btn-sm">Auto-detectar</button>
         <button id="fullCropBtn" type="button" class="btn-secondary btn-sm">Página completa</button>
         <button id="applyCropDoneBtn" type="button" class="btn-primary btn-sm">Listo recorte</button>
       </div>
@@ -1976,629 +1896,6 @@
         return { sum, sumSq, stride };
       }
 
-      function computeOtsuThreshold(values) {
-        const hist = new Int32Array(256);
-        const n = values.length;
-        for (let i = 0; i < n; i++) {
-          hist[clampByte(values[i] + 0.5)]++;
-        }
-        let sumAll = 0;
-        for (let t = 0; t < 256; t++) sumAll += t * hist[t];
-
-        let sumB = 0;
-        let wB = 0;
-        let maxVar = -1;
-        let bestT = 128;
-
-        for (let t = 0; t < 256; t++) {
-          wB += hist[t];
-          if (wB === 0) continue;
-          const wF = n - wB;
-          if (wF === 0) break;
-          sumB += t * hist[t];
-          const mB = sumB / wB;
-          const mF = (sumAll - sumB) / wF;
-          const between = wB * wF * (mB - mF) * (mB - mF);
-          if (between > maxVar) {
-            maxVar = between;
-            bestT = t;
-          }
-        }
-        return { threshold: bestT, betweenVar: maxVar / (n * n) };
-      }
-
-      function detectDocumentCorners(rgba, w, h) {
-        const maxDim = Math.max(w, h);
-        const scale = maxDim > 260 ? maxDim / 260 : 1;
-        const dw = Math.max(24, Math.round(w / scale));
-        const dh = Math.max(24, Math.round(h / scale));
-        const total = dw * dh;
-
-        const smallR = new Float32Array(total);
-        const smallG = new Float32Array(total);
-        const smallB = new Float32Array(total);
-        const smallLum = new Float32Array(total);
-
-        for (let y = 0; y < dh; y++) {
-          const sy = Math.min(h - 1, Math.round(y * scale));
-          for (let x = 0; x < dw; x++) {
-            const sx = Math.min(w - 1, Math.round(x * scale));
-            const idx = (sy * w + sx) * 4;
-            const i = y * dw + x;
-            const r = rgba[idx];
-            const g = rgba[idx + 1];
-            const b = rgba[idx + 2];
-            smallR[i] = r;
-            smallG[i] = g;
-            smallB[i] = b;
-            smallLum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-          }
-        }
-
-        // 1. Smooth luminance + Sobel gradients + Canny-style Non-Maximum Suppression
-        const smoothLum = boxBlurFloat(smallLum, dw, dh, 1);
-        const gxArr = new Float32Array(total);
-        const gyArr = new Float32Array(total);
-        const edgeMap = new Float32Array(total);
-
-        for (let y = 1; y < dh - 1; y++) {
-          for (let x = 1; x < dw - 1; x++) {
-            const i = y * dw + x;
-            const tl = smoothLum[(y - 1) * dw + (x - 1)];
-            const tc = smoothLum[(y - 1) * dw + x];
-            const tr = smoothLum[(y - 1) * dw + (x + 1)];
-            const ml = smoothLum[y * dw + (x - 1)];
-            const mr = smoothLum[y * dw + (x + 1)];
-            const bl = smoothLum[(y + 1) * dw + (x - 1)];
-            const bc = smoothLum[(y + 1) * dw + x];
-            const br = smoothLum[(y + 1) * dw + (x + 1)];
-            const gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
-            const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-            gxArr[i] = gx;
-            gyArr[i] = gy;
-            edgeMap[i] = Math.min(255, Math.hypot(gx, gy) * 0.35);
-          }
-        }
-
-        const nmsEdge = new Float32Array(total);
-        for (let y = 2; y < dh - 2; y++) {
-          for (let x = 2; x < dw - 2; x++) {
-            const i = y * dw + x;
-            const m = edgeMap[i];
-            if (m < 8) continue;
-            const ax = Math.abs(gxArr[i]);
-            const ay = Math.abs(gyArr[i]);
-            let m1 = 0;
-            let m2 = 0;
-            if (ax > ay * 2.414) {
-              m1 = edgeMap[i - 1];
-              m2 = edgeMap[i + 1];
-            } else if (ay > ax * 2.414) {
-              m1 = edgeMap[i - dw];
-              m2 = edgeMap[i + dw];
-            } else if (gxArr[i] * gyArr[i] > 0) {
-              m1 = edgeMap[(y - 1) * dw + (x - 1)];
-              m2 = edgeMap[(y + 1) * dw + (x + 1)];
-            } else {
-              m1 = edgeMap[(y - 1) * dw + (x + 1)];
-              m2 = edgeMap[(y + 1) * dw + (x - 1)];
-            }
-            if (m >= m1 && m >= m2) {
-              nmsEdge[i] = m;
-            }
-          }
-        }
-
-        // 2. Border-background color model (handles colored IDs, wood desks, dark desks)
-        const ringX = Math.max(2, Math.round(dw * 0.05));
-        const ringY = Math.max(2, Math.round(dh * 0.05));
-        const ringR = [];
-        const ringG = [];
-        const ringB = [];
-        for (let y = 0; y < dh; y += 2) {
-          for (let x = 0; x < dw; x += 2) {
-            if (x < ringX || x >= dw - ringX || y < ringY || y >= dh - ringY) {
-              const i = y * dw + x;
-              ringR.push(smallR[i]);
-              ringG.push(smallG[i]);
-              ringB.push(smallB[i]);
-            }
-          }
-        }
-        ringR.sort((a, b) => a - b);
-        ringG.sort((a, b) => a - b);
-        ringB.sort((a, b) => a - b);
-        const mid = (ringR.length / 2) | 0;
-        const bgR = ringR[mid] || 0;
-        const bgG = ringG[mid] || 0;
-        const bgB = ringB[mid] || 0;
-
-        const colorDist = new Float32Array(total);
-        for (let i = 0; i < total; i++) {
-          const dr = smallR[i] - bgR;
-          const dg = smallG[i] - bgG;
-          const db = smallB[i] - bgB;
-          colorDist[i] = Math.min(255, Math.hypot(dr, dg, db) * 0.72);
-        }
-
-        const blurDist = boxBlurFloat(colorDist, dw, dh, 2);
-        const blurLum = boxBlurFloat(smallLum, dw, dh, 2);
-        const otsuDist = computeOtsuThreshold(blurDist);
-        const otsuLum = computeOtsuThreshold(blurLum);
-
-        let ringFgDist = 0;
-        let ringSamples = 0;
-        for (let y = 0; y < dh; y += 2) {
-          for (let x = 0; x < dw; x += 2) {
-            if (x < ringX || x >= dw - ringX || y < ringY || y >= dh - ringY) {
-              ringSamples++;
-              if (blurDist[y * dw + x] >= otsuDist.threshold) ringFgDist++;
-            }
-          }
-        }
-        const ringFgRatio = ringFgDist / Math.max(1, ringSamples);
-
-        let rawMask = null;
-        if (otsuDist.betweenVar >= 150 && ringFgRatio < 0.35) {
-          rawMask = new Uint8Array(total);
-          for (let i = 0; i < total; i++) {
-            if (blurDist[i] >= otsuDist.threshold) rawMask[i] = 1;
-          }
-        } else if (otsuLum.betweenVar >= 210) {
-          rawMask = new Uint8Array(total);
-          for (let i = 0; i < total; i++) {
-            if (blurLum[i] >= otsuLum.threshold) rawMask[i] = 1;
-          }
-        }
-
-        function convexHull(points) {
-          if (points.length <= 3) return points;
-          const pts = points.slice().sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y));
-          const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-          const lower = [];
-          for (let i = 0; i < pts.length; i++) {
-            while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pts[i]) <= 0) {
-              lower.pop();
-            }
-            lower.push(pts[i]);
-          }
-          const upper = [];
-          for (let i = pts.length - 1; i >= 0; i--) {
-            while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pts[i]) <= 0) {
-              upper.pop();
-            }
-            upper.push(pts[i]);
-          }
-          lower.pop();
-          upper.pop();
-          return lower.concat(upper);
-        }
-
-        function fitEdgeLine(pA, pB, boundaryPts) {
-          const segDx = pB.x - pA.x;
-          const segDy = pB.y - pA.y;
-          const len = Math.hypot(segDx, segDy);
-          if (len < 10) return null;
-          const ux = segDx / len;
-          const uy = segDy / len;
-          const nx = -uy;
-          const ny = ux;
-
-          const samples = [];
-          const minX = Math.max(2, Math.floor(Math.min(pA.x, pB.x) - 8));
-          const maxX = Math.min(dw - 3, Math.ceil(Math.max(pA.x, pB.x) + 8));
-          const minY = Math.max(2, Math.floor(Math.min(pA.y, pB.y) - 8));
-          const maxY = Math.min(dh - 3, Math.ceil(Math.max(pA.y, pB.y) + 8));
-
-          for (let y = minY; y <= maxY; y++) {
-            for (let x = minX; x <= maxX; x++) {
-              const i = y * dw + x;
-              const em = nmsEdge[i];
-              if (em < 14) continue;
-              const rx = x - pA.x;
-              const ry = y - pA.y;
-              const along = (rx * ux + ry * uy) / len;
-              if (along < 0.06 || along > 0.94) continue;
-              const perp = Math.abs(rx * nx + ry * ny);
-              if (perp > 6.5) continue;
-              const gm = Math.hypot(gxArr[i], gyArr[i]) || 1;
-              const align = Math.abs(gxArr[i] * nx + gyArr[i] * ny) / gm;
-              if (align < 0.72) continue;
-              samples.push({ x, y, w: em * align });
-            }
-          }
-
-          if (samples.length < 8) {
-            for (let k = 0; k < boundaryPts.length; k++) {
-              const bp = boundaryPts[k];
-              const rx = bp.x - pA.x;
-              const ry = bp.y - pA.y;
-              const along = (rx * ux + ry * uy) / len;
-              if (along < 0.05 || along > 0.95) continue;
-              const perp = Math.abs(rx * nx + ry * ny);
-              if (perp <= 3.0) {
-                samples.push({ x: bp.x, y: bp.y, w: 8 });
-              }
-            }
-          }
-
-          if (samples.length < 6) {
-            return { a: nx, b: ny, c: nx * pA.x + ny * pA.y };
-          }
-
-          let wSum = 0;
-          let mx = 0;
-          let my = 0;
-          for (let k = 0; k < samples.length; k++) {
-            wSum += samples[k].w;
-            mx += samples[k].x * samples[k].w;
-            my += samples[k].y * samples[k].w;
-          }
-          mx /= wSum;
-          my /= wSum;
-
-          let sxx = 0;
-          let syy = 0;
-          let sxy = 0;
-          for (let k = 0; k < samples.length; k++) {
-            const dx = samples[k].x - mx;
-            const dy = samples[k].y - my;
-            const wgt = samples[k].w;
-            sxx += wgt * dx * dx;
-            syy += wgt * dy * dy;
-            sxy += wgt * dx * dy;
-          }
-
-          const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-          const lnx = -Math.sin(theta);
-          const lny = Math.cos(theta);
-          if (Math.abs(lnx * nx + lny * ny) < 0.93) {
-            return { a: nx, b: ny, c: nx * pA.x + ny * pA.y };
-          }
-          return { a: lnx, b: lny, c: lnx * mx + lny * my };
-        }
-
-        function intersectLines(L1, L2) {
-          if (!L1 || !L2) return null;
-          const det = L1.a * L2.b - L2.a * L1.b;
-          if (Math.abs(det) < 1e-5) return null;
-          return {
-            x: (L1.c * L2.b - L2.c * L1.b) / det,
-            y: (L1.a * L2.c - L2.a * L1.c) / det
-          };
-        }
-
-        function validateAndPadQuad(pts) {
-          if (!pts) return null;
-          let cx = 0;
-          let cy = 0;
-          for (let i = 0; i < 4; i++) {
-            cx += pts[i].x;
-            cy += pts[i].y;
-          }
-          cx *= 0.25;
-          cy *= 0.25;
-
-          const pad = 0.008;
-          const quad = pts.map((p) => ({
-            x: clamp(p.x + (p.x >= cx ? pad : -pad), 0.005, 0.995),
-            y: clamp(p.y + (p.y >= cy ? pad : -pad), 0.005, 0.995)
-          }));
-
-          let area = 0;
-          let sign = 0;
-          for (let i = 0; i < 4; i++) {
-            const a = quad[i];
-            const b = quad[(i + 1) % 4];
-            const c = quad[(i + 2) % 4];
-            area += a.x * b.y - b.x * a.y;
-            const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-            if (Math.abs(cross) < 1e-4) return null;
-            const s = cross > 0 ? 1 : -1;
-            if (sign === 0) sign = s;
-            else if (sign !== s) return null;
-          }
-          area = Math.abs(area) * 0.5;
-          if (area < 0.09 || area > 0.96) return null;
-
-          if (
-            area > 0.92 &&
-            quad[0].x < 0.035 &&
-            quad[0].y < 0.035 &&
-            quad[1].x > 0.965 &&
-            quad[2].y > 0.965
-          ) {
-            return fullRectCorners();
-          }
-          return quad;
-        }
-
-        if (rawMask) {
-          // 3x3 morphological closing
-          const dilated = new Uint8Array(total);
-          for (let y = 1; y < dh - 1; y++) {
-            for (let x = 1; x < dw - 1; x++) {
-              const idx = y * dw + x;
-              if (
-                rawMask[idx] ||
-                rawMask[idx - 1] ||
-                rawMask[idx + 1] ||
-                rawMask[idx - dw] ||
-                rawMask[idx + dw]
-              ) {
-                dilated[idx] = 1;
-              }
-            }
-          }
-
-          const closedMask = new Uint8Array(total);
-          for (let y = 1; y < dh - 1; y++) {
-            for (let x = 1; x < dw - 1; x++) {
-              const idx = y * dw + x;
-              if (!dilated[idx]) continue;
-              let neighbors = 0;
-              for (let ky = -1; ky <= 1; ky++) {
-                for (let kx = -1; kx <= 1; kx++) {
-                  neighbors += dilated[(y + ky) * dw + (x + kx)];
-                }
-              }
-              if (neighbors >= 6) {
-                closedMask[idx] = 1;
-              }
-            }
-          }
-
-          // Flood-fill background from image border to fill all interior holes (ID photos, stamps, dark headers)
-          const bgVisited = new Uint8Array(total);
-          const bgQueue = new Int32Array(total);
-          let bgHead = 0;
-          let bgTail = 0;
-          for (let x = 0; x < dw; x++) {
-            if (!closedMask[x]) {
-              bgVisited[x] = 1;
-              bgQueue[bgTail++] = x;
-            }
-            const bot = (dh - 1) * dw + x;
-            if (!closedMask[bot] && !bgVisited[bot]) {
-              bgVisited[bot] = 1;
-              bgQueue[bgTail++] = bot;
-            }
-          }
-          for (let y = 1; y < dh - 1; y++) {
-            const left = y * dw;
-            if (!closedMask[left] && !bgVisited[left]) {
-              bgVisited[left] = 1;
-              bgQueue[bgTail++] = left;
-            }
-            const right = y * dw + (dw - 1);
-            if (!closedMask[right] && !bgVisited[right]) {
-              bgVisited[right] = 1;
-              bgQueue[bgTail++] = right;
-            }
-          }
-          while (bgHead < bgTail) {
-            const cur = bgQueue[bgHead++];
-            const cx = cur % dw;
-            const cy = (cur / dw) | 0;
-            if (cx > 0 && !closedMask[cur - 1] && !bgVisited[cur - 1]) {
-              bgVisited[cur - 1] = 1;
-              bgQueue[bgTail++] = cur - 1;
-            }
-            if (cx + 1 < dw && !closedMask[cur + 1] && !bgVisited[cur + 1]) {
-              bgVisited[cur + 1] = 1;
-              bgQueue[bgTail++] = cur + 1;
-            }
-            if (cy > 0 && !closedMask[cur - dw] && !bgVisited[cur - dw]) {
-              bgVisited[cur - dw] = 1;
-              bgQueue[bgTail++] = cur - dw;
-            }
-            if (cy + 1 < dh && !closedMask[cur + dw] && !bgVisited[cur + dw]) {
-              bgVisited[cur + dw] = 1;
-              bgQueue[bgTail++] = cur + dw;
-            }
-          }
-
-          let fgCount = 0;
-          for (let i = 0; i < total; i++) {
-            if (!bgVisited[i]) {
-              closedMask[i] = 1;
-              fgCount++;
-            }
-          }
-
-          if (fgCount / total >= 0.09 && fgCount / total <= 0.94) {
-            const labels = new Int32Array(total);
-            const queue = new Int32Array(total);
-            let currentLabel = 0;
-            let bestLabel = 0;
-            let bestScore = -1;
-
-            for (let i = 0; i < total; i++) {
-              if (!closedMask[i] || labels[i] !== 0) continue;
-              currentLabel++;
-              let head = 0;
-              let tail = 0;
-              queue[tail++] = i;
-              labels[i] = currentLabel;
-
-              let sumX = 0;
-              let sumY = 0;
-              let edgeSum = 0;
-              let borderTouches = 0;
-
-              while (head < tail) {
-                const cur = queue[head++];
-                const cx = cur % dw;
-                const cy = (cur / dw) | 0;
-                sumX += cx;
-                sumY += cy;
-                edgeSum += edgeMap[cur];
-                if (cx <= 2 || cx >= dw - 3 || cy <= 2 || cy >= dh - 3) {
-                  borderTouches++;
-                }
-
-                if (cx > 0 && closedMask[cur - 1] && labels[cur - 1] === 0) {
-                  labels[cur - 1] = currentLabel;
-                  queue[tail++] = cur - 1;
-                }
-                if (cx + 1 < dw && closedMask[cur + 1] && labels[cur + 1] === 0) {
-                  labels[cur + 1] = currentLabel;
-                  queue[tail++] = cur + 1;
-                }
-                if (cy > 0 && closedMask[cur - dw] && labels[cur - dw] === 0) {
-                  labels[cur - dw] = currentLabel;
-                  queue[tail++] = cur - dw;
-                }
-                if (cy + 1 < dh && closedMask[cur + dw] && labels[cur + dw] === 0) {
-                  labels[cur + dw] = currentLabel;
-                  queue[tail++] = cur + dw;
-                }
-              }
-
-              if (tail / total < 0.08) continue;
-
-              const cxMean = sumX / (tail * (dw - 1));
-              const cyMean = sumY / (tail * (dh - 1));
-              const centerDist = Math.hypot(cxMean - 0.5, cyMean - 0.5);
-              const centerBonus = Math.max(0.15, 1.45 - centerDist * 2.2);
-              const edgeDensity = edgeSum / tail;
-              const edgeFactor = 0.6 + Math.min(2.0, edgeDensity / 18.0);
-              const borderPenalty = borderTouches > tail * 0.28 ? 0.35 : 1.0;
-              const score = tail * centerBonus * edgeFactor * borderPenalty;
-
-              if (score > bestScore) {
-                bestScore = score;
-                bestLabel = currentLabel;
-              }
-            }
-
-            if (bestLabel !== 0) {
-              const boundaryPts = [];
-              for (let y = 1; y < dh - 1; y++) {
-                for (let x = 1; x < dw - 1; x++) {
-                  const idx = y * dw + x;
-                  if (labels[idx] !== bestLabel) continue;
-                  if (
-                    labels[idx - 1] !== bestLabel ||
-                    labels[idx + 1] !== bestLabel ||
-                    labels[idx - dw] !== bestLabel ||
-                    labels[idx + dw] !== bestLabel
-                  ) {
-                    boundaryPts.push({ x, y });
-                  }
-                }
-              }
-
-              const hull = convexHull(boundaryPts);
-              if (hull.length >= 4) {
-                let minSum = Infinity;
-                let maxSum = -Infinity;
-                let minDiff = Infinity;
-                let maxDiff = -Infinity;
-                let tl = null;
-                let tr = null;
-                let br = null;
-                let bl = null;
-
-                for (let i = 0; i < hull.length; i++) {
-                  const p = hull[i];
-                  const s = p.x + p.y;
-                  const d = p.x - p.y;
-                  if (s < minSum) {
-                    minSum = s;
-                    tl = p;
-                  }
-                  if (s > maxSum) {
-                    maxSum = s;
-                    br = p;
-                  }
-                  if (d > maxDiff) {
-                    maxDiff = d;
-                    tr = p;
-                  }
-                  if (d < minDiff) {
-                    minDiff = d;
-                    bl = p;
-                  }
-                }
-
-                if (tl && tr && br && bl) {
-                  // CamScanner-style 4-line edge snapping on NMS ridges
-                  const topL = fitEdgeLine(tl, tr, boundaryPts);
-                  const rightL = fitEdgeLine(tr, br, boundaryPts);
-                  const botL = fitEdgeLine(br, bl, boundaryPts);
-                  const leftL = fitEdgeLine(bl, tl, boundaryPts);
-
-                  const sTL = intersectLines(topL, leftL);
-                  const sTR = intersectLines(topL, rightL);
-                  const sBR = intersectLines(botL, rightL);
-                  const sBL = intersectLines(botL, leftL);
-
-                  const maxDrift = Math.max(dw, dh) * 0.08;
-                  const snappedOk =
-                    sTL &&
-                    sTR &&
-                    sBR &&
-                    sBL &&
-                    Math.hypot(sTL.x - tl.x, sTL.y - tl.y) < maxDrift &&
-                    Math.hypot(sTR.x - tr.x, sTR.y - tr.y) < maxDrift &&
-                    Math.hypot(sBR.x - br.x, sBR.y - br.y) < maxDrift &&
-                    Math.hypot(sBL.x - bl.x, sBL.y - bl.y) < maxDrift;
-
-                  const finalPts = (snappedOk ? [sTL, sTR, sBR, sBL] : [tl, tr, br, bl]).map((p) => ({
-                    x: p.x / (dw - 1),
-                    y: p.y / (dh - 1)
-                  }));
-
-                  const valid = validateAndPadQuad(finalPts);
-                  if (valid) return valid;
-                }
-              }
-            }
-          }
-        }
-
-        // Fallback: centered NMS edge-ridge bounding box (white paper on white/cream table)
-        const marginX = Math.max(3, Math.round(dw * 0.04));
-        const marginY = Math.max(3, Math.round(dh * 0.04));
-        let minEX = dw;
-        let maxEX = 0;
-        let minEY = dh;
-        let maxEY = 0;
-        let strongEdges = 0;
-        for (let y = marginY; y < dh - marginY; y++) {
-          for (let x = marginX; x < dw - marginX; x++) {
-            if (nmsEdge[y * dw + x] > 18) {
-              strongEdges++;
-              if (x < minEX) minEX = x;
-              if (x > maxEX) maxEX = x;
-              if (y < minEY) minEY = y;
-              if (y > maxEY) maxEY = y;
-            }
-          }
-        }
-
-        if (strongEdges > 20 && maxEX > minEX + 12 && maxEY > minEY + 12) {
-          const padX = 0.045;
-          const padY = 0.045;
-          const x0 = clamp(minEX / (dw - 1) - padX, 0.005, 0.995);
-          const y0 = clamp(minEY / (dh - 1) - padY, 0.005, 0.995);
-          const x1 = clamp(maxEX / (dw - 1) + padX, 0.005, 0.995);
-          const y1 = clamp(maxEY / (dh - 1) + padY, 0.005, 0.995);
-          const boxArea = (x1 - x0) * (y1 - y0);
-          if (boxArea >= 0.12 && boxArea <= 0.78) {
-            return [
-              { x: x0, y: y0 },
-              { x: x1, y: y0 },
-              { x: x1, y: y1 },
-              { x: x0, y: y1 }
-            ];
-          }
-        }
-
-        return fullRectCorners();
-      }
-
       function enhanceDocument(srcRGBA, srcW, srcH, options) {
         const opts = Object.assign(
           {
@@ -2844,7 +2141,6 @@
         defaultCorners,
         warpPerspective,
         rotateRGBA,
-        detectDocumentCorners,
         estimateBackground,
         applyLetterSharpening,
         buildIntegralImages,
@@ -3531,7 +2827,6 @@
       'use strict';
 
       const MAX_WORKING_SIDE = 1800;
-      const AI_KEY_STORAGE = 'docscan_ai_key';
       const MODE_LABELS = {
         doc_color: 'Color',
         doc_bw: 'Texto B&N',
@@ -3543,8 +2838,6 @@
       const state = {
         pages: [],
         defaultMode: 'doc_color',
-        aiKey: '',
-        preferredGeminiModel: null,
         deferredInstallPrompt: null,
         editor: {
           pageId: null,
@@ -3575,11 +2868,6 @@
       };
 
       const els = {
-        aiStatusBtn: document.getElementById('aiStatusBtn'),
-        aiConfigPanel: document.getElementById('aiConfigPanel'),
-        aiKeyInput: document.getElementById('aiKeyInput'),
-        saveAiKeyBtn: document.getElementById('saveAiKeyBtn'),
-        clearAiKeyBtn: document.getElementById('clearAiKeyBtn'),
         pageCountBadge: document.getElementById('pageCountBadge'),
         installBtn: document.getElementById('installBtn'),
         clearAllBtn: document.getElementById('clearAllBtn'),
@@ -3606,7 +2894,6 @@
         compareHoldBtn: document.getElementById('compareHoldBtn'),
         editorBusy: document.getElementById('editorBusy'),
         cropToolbar: document.getElementById('cropToolbar'),
-        autoCropBtn: document.getElementById('autoCropBtn'),
         fullCropBtn: document.getElementById('fullCropBtn'),
         applyCropDoneBtn: document.getElementById('applyCropDoneBtn'),
         toggleCropBtn: document.getElementById('toggleCropBtn'),
@@ -3668,11 +2955,6 @@
             '  if (!msg || !msg.id) return;',
             '  try {',
             '    const rgba = new Uint8ClampedArray(msg.buffer);',
-            '    if (msg.type === "detectCorners") {',
-            '      const corners = self.DocImageProcessor.detectDocumentCorners(rgba, msg.width, msg.height);',
-            '      self.postMessage({ id: msg.id, ok: true, corners });',
-            '      return;',
-            '    }',
             '    if (msg.type === "process") {',
             '      const result = self.DocImageProcessor.enhanceDocument(rgba, msg.width, msg.height, msg.options);',
             '      self.postMessage({ id: msg.id, ok: true, buffer: result.data.buffer, width: result.width, height: result.height }, [result.data.buffer]);',
@@ -3760,7 +3042,6 @@
                 [copy.buffer]
               );
             });
-            if (type === 'detectCorners') return result.corners;
             return {
               data: new Uint8ClampedArray(result.buffer),
               width: result.width,
@@ -3771,13 +3052,6 @@
           }
         }
 
-        if (type === 'detectCorners') {
-          return window.DocImageProcessor.detectDocumentCorners(
-            imageData.data,
-            imageData.width,
-            imageData.height
-          );
-        }
         return window.DocImageProcessor.enhanceDocument(
           imageData.data,
           imageData.width,
@@ -4146,409 +3420,6 @@
         return /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(name);
       }
 
-      function fullRectCorners() {
-        return [
-          { x: 0, y: 0 },
-          { x: 1, y: 0 },
-          { x: 1, y: 1 },
-          { x: 0, y: 1 }
-        ];
-      }
-
-      function loadAiKey() {
-        try {
-          return (localStorage.getItem(AI_KEY_STORAGE) || '').trim();
-        } catch (_err) {
-          return '';
-        }
-      }
-
-      function persistAiKey(val) {
-        try {
-          if (val) localStorage.setItem(AI_KEY_STORAGE, val);
-          else localStorage.removeItem(AI_KEY_STORAGE);
-        } catch (_err) {
-          // Ignore storage restrictions
-        }
-      }
-
-      function syncAiUI(showOverride) {
-        const hasKey = Boolean(state.aiKey);
-        if (els.aiStatusBtn) {
-          els.aiStatusBtn.textContent = hasKey ? 'IA: Lista ✓' : 'IA: Configurar';
-          els.aiStatusBtn.classList.toggle('active', hasKey);
-        }
-        if (els.clearAiKeyBtn) {
-          els.clearAiKeyBtn.classList.toggle('hidden', !hasKey);
-        }
-        if (els.aiKeyInput) {
-          els.aiKeyInput.value = state.aiKey || '';
-        }
-        if (els.aiConfigPanel) {
-          const shouldShow = typeof showOverride === 'boolean' ? showOverride : !hasKey;
-          els.aiConfigPanel.classList.toggle('hidden', !shouldShow);
-        }
-      }
-
-      function ensureActiveAiKey() {
-        if (!state.aiKey && els.aiKeyInput) {
-          const typed = els.aiKeyInput.value.trim();
-          if (typed.length >= 12) {
-            state.aiKey = typed;
-            state.preferredGeminiModel = null;
-            persistAiKey(typed);
-            syncAiUI(false);
-          }
-        }
-        return Boolean(state.aiKey);
-      }
-
-      async function encodeCanvasForAI(sourceCanvas) {
-        const w = sourceCanvas.width;
-        const h = sourceCanvas.height;
-        const maxSide = 768;
-        const scale = Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
-        const tw = Math.max(1, Math.round(w * scale));
-        const th = Math.max(1, Math.round(h * scale));
-
-        const thumb = document.createElement('canvas');
-        thumb.width = tw;
-        thumb.height = th;
-        const ctx = thumb.getContext('2d');
-        ctx.drawImage(sourceCanvas, 0, 0, tw, th);
-
-        const dataUrl = thumb.toDataURL('image/jpeg', 0.74);
-        const commaIdx = dataUrl.indexOf(',');
-        return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-      }
-
-      function normalizeAICropResult(parsed) {
-        const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-        const rawRot = Number(parsed && parsed.rotation) || 0;
-        const rotation = ((Math.round(rawRot / 90) * 90) % 360 + 360) % 360;
-
-        if (!parsed || parsed.found === false) {
-          return { corners: fullRectCorners(), rotation };
-        }
-
-        let boxQuad = null;
-        if (Array.isArray(parsed.box_2d) && parsed.box_2d.length === 4) {
-          const ymin = clamp01(Number(parsed.box_2d[0]) / 1000);
-          const xmin = clamp01(Number(parsed.box_2d[1]) / 1000);
-          const ymax = clamp01(Number(parsed.box_2d[2]) / 1000);
-          const xmax = clamp01(Number(parsed.box_2d[3]) / 1000);
-          if (
-            Number.isFinite(xmin) &&
-            Number.isFinite(ymin) &&
-            Number.isFinite(xmax) &&
-            Number.isFinite(ymax) &&
-            xmax - xmin >= 0.08 &&
-            ymax - ymin >= 0.08
-          ) {
-            boxQuad = [
-              { x: xmin, y: ymin },
-              { x: xmax, y: ymin },
-              { x: xmax, y: ymax },
-              { x: xmin, y: ymax }
-            ];
-          }
-        }
-
-        let chosen = null;
-        if (Array.isArray(parsed.corners) && parsed.corners.length === 4) {
-          const pts = parsed.corners.map((p) => ({
-            x: clamp01(Number(p && p.x) / 1000),
-            y: clamp01(Number(p && p.y) / 1000)
-          }));
-
-          const validNums = pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-          if (validNums) {
-            // Canonicalize to clockwise [tl, tr, br, bl] around centroid
-            const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25;
-            const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25;
-            const sorted = pts
-              .slice()
-              .sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
-
-            let tlIdx = 0;
-            let bestSum = Infinity;
-            for (let i = 0; i < 4; i++) {
-              const s = sorted[i].x + sorted[i].y;
-              if (s < bestSum) {
-                bestSum = s;
-                tlIdx = i;
-              }
-            }
-            const ordered = [
-              sorted[tlIdx],
-              sorted[(tlIdx + 1) % 4],
-              sorted[(tlIdx + 2) % 4],
-              sorted[(tlIdx + 3) % 4]
-            ];
-
-            let convex = true;
-            let area = 0;
-            for (let i = 0; i < 4; i++) {
-              const a = ordered[i];
-              const b = ordered[(i + 1) % 4];
-              const c = ordered[(i + 2) % 4];
-              area += a.x * b.y - b.x * a.y;
-              const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-              if (cross <= 0.0005) {
-                convex = false;
-                break;
-              }
-            }
-            area = Math.abs(area) * 0.5;
-
-            let agreesWithBox = true;
-            if (boxQuad) {
-              const minX = Math.min(...ordered.map((p) => p.x));
-              const maxX = Math.max(...ordered.map((p) => p.x));
-              const minY = Math.min(...ordered.map((p) => p.y));
-              const maxY = Math.max(...ordered.map((p) => p.y));
-              if (
-                Math.abs(minX - boxQuad[0].x) > 0.16 ||
-                Math.abs(minY - boxQuad[0].y) > 0.16 ||
-                Math.abs(maxX - boxQuad[2].x) > 0.16 ||
-                Math.abs(maxY - boxQuad[2].y) > 0.16
-              ) {
-                agreesWithBox = false;
-              }
-            }
-
-            if (convex && area >= 0.05 && agreesWithBox) {
-              chosen = ordered;
-            }
-          }
-        }
-
-        if (!chosen) {
-          chosen = boxQuad || fullRectCorners();
-        }
-
-        // Apply 1.0% outward safety margin from centroid so text/signatures/ID edges are never cut
-        const cx = (chosen[0].x + chosen[1].x + chosen[2].x + chosen[3].x) * 0.25;
-        const cy = (chosen[0].y + chosen[1].y + chosen[2].y + chosen[3].y) * 0.25;
-        const pad = 0.01;
-        const padded = chosen.map((p) => ({
-          x: clamp01(p.x + (p.x >= cx ? pad : -pad)),
-          y: clamp01(p.y + (p.y >= cy ? pad : -pad))
-        }));
-
-        let finalArea = 0;
-        for (let i = 0; i < 4; i++) {
-          const a = padded[i];
-          const b = padded[(i + 1) % 4];
-          finalArea += a.x * b.y - b.x * a.y;
-        }
-        finalArea = Math.abs(finalArea) * 0.5;
-
-        if (finalArea >= 0.94 && rotation === 0) {
-          return { corners: fullRectCorners(), rotation: 0 };
-        }
-        if (finalArea >= 0.94) {
-          return { corners: fullRectCorners(), rotation };
-        }
-        return { corners: padded, rotation };
-      }
-
-      const AI_CROP_PROMPT =
-        'Locate the main document, paper sheet, contract, payslip, quote, receipt, or ID card (cedula de identidad) in this photo. ' +
-        'Most of the time it is near the center. Ignore surrounding table, desk, floor, hand, or background. ' +
-        'Return JSON with: ' +
-        '"found" (boolean: true if there is background to crop out; false if the document already fills >95% of the image), ' +
-        '"box_2d" ([ymin, xmin, ymax, xmax] integers 0-1000 tightly enclosing the entire document/card without cutting any text, photo, or signature), ' +
-        '"corners" (array of 4 {x,y} integer points 0-1000 in clockwise order [topLeft, topRight, bottomRight, bottomLeft] of the physical card/paper in the current image), ' +
-        '"rotation" (integer 0, 90, 180, or 270 clockwise degrees needed AFTER cropping so text reads upright).';
-
-      function parseAIJsonText(rawText) {
-        const cleaned = String(rawText || '')
-          .replace(/^```json\s*/i, '')
-          .replace(/^```\s*/i, '')
-          .replace(/```$/i, '')
-          .trim();
-        return JSON.parse(cleaned);
-      }
-
-      async function callGeminiVision(base64Jpeg, apiKey, signal) {
-        const candidates = [
-          { model: 'gemini-2.5-flash', disableThinking: true },
-          { model: 'gemini-2.5-flash-lite', disableThinking: true },
-          { model: 'gemini-flash-latest', disableThinking: false },
-          { model: 'gemini-2.0-flash', disableThinking: false }
-        ];
-        if (state.preferredGeminiModel) {
-          const idx = candidates.findIndex((c) => c.model === state.preferredGeminiModel);
-          if (idx > 0) {
-            const [hit] = candidates.splice(idx, 1);
-            candidates.unshift(hit);
-          }
-        }
-
-        const responseSchema = {
-          type: 'OBJECT',
-          properties: {
-            found: { type: 'BOOLEAN' },
-            box_2d: { type: 'ARRAY', items: { type: 'INTEGER' } },
-            corners: {
-              type: 'ARRAY',
-              items: {
-                type: 'OBJECT',
-                properties: {
-                  x: { type: 'INTEGER' },
-                  y: { type: 'INTEGER' }
-                },
-                required: ['x', 'y']
-              }
-            },
-            rotation: { type: 'INTEGER' }
-          },
-          required: ['found', 'box_2d', 'corners', 'rotation']
-        };
-
-        let lastErr = new Error('No se pudo conectar con Gemini');
-        for (const item of candidates) {
-          const url =
-            'https://generativelanguage.googleapis.com/v1beta/models/' +
-            encodeURIComponent(item.model) +
-            ':generateContent?key=' +
-            encodeURIComponent(apiKey);
-
-          const generationConfig = {
-            temperature: 0,
-            responseMimeType: 'application/json',
-            responseSchema
-          };
-          if (item.disableThinking) {
-            generationConfig.thinkingConfig = { thinkingBudget: 0 };
-          }
-
-          const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal,
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: AI_CROP_PROMPT },
-                    { inlineData: { mimeType: 'image/jpeg', data: base64Jpeg } }
-                  ]
-                }
-              ],
-              generationConfig
-            })
-          });
-
-          if (!resp.ok) {
-            let errMsg = resp.statusText || 'Error Gemini';
-            try {
-              const errJson = await resp.json();
-              if (errJson && errJson.error && errJson.error.message) {
-                errMsg = errJson.error.message;
-              }
-            } catch (_e) {
-              // Ignore
-            }
-            if (resp.status === 401 || resp.status === 403 || /API_KEY_INVALID|API key not valid/i.test(errMsg)) {
-              const authErr = new Error('Clave de Gemini inválida');
-              authErr.isAuthError = true;
-              throw authErr;
-            }
-            lastErr = new Error(errMsg);
-            continue;
-          }
-
-          const data = await resp.json();
-          const parts =
-            data &&
-            data.candidates &&
-            data.candidates[0] &&
-            data.candidates[0].content &&
-            Array.isArray(data.candidates[0].content.parts)
-              ? data.candidates[0].content.parts
-              : [];
-          const nonThoughtParts = parts.filter((p) => p && typeof p.text === 'string' && !p.thought);
-          const pickedPart = nonThoughtParts.length > 0 ? nonThoughtParts[nonThoughtParts.length - 1] : parts[0];
-          const text = pickedPart && typeof pickedPart.text === 'string' ? pickedPart.text.trim() : '';
-          if (!text) {
-            lastErr = new Error('Respuesta vacía de Gemini');
-            continue;
-          }
-
-          const parsed = parseAIJsonText(text);
-          state.preferredGeminiModel = item.model;
-          return normalizeAICropResult(parsed);
-        }
-
-        throw lastErr;
-      }
-
-      async function callOpenAIVision(base64Jpeg, apiKey, signal) {
-        const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer ' + apiKey
-          },
-          signal,
-          body: JSON.stringify({
-            model: 'gpt-4o-mini',
-            temperature: 0,
-            response_format: { type: 'json_object' },
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: AI_CROP_PROMPT },
-                  {
-                    type: 'image_url',
-                    image_url: { url: 'data:image/jpeg;base64,' + base64Jpeg, detail: 'low' }
-                  }
-                ]
-              }
-            ]
-          })
-        });
-
-        if (!resp.ok) {
-          if (resp.status === 401 || resp.status === 403) {
-            const authErr = new Error('Clave de ChatGPT/OpenAI inválida');
-            authErr.isAuthError = true;
-            throw authErr;
-          }
-          throw new Error('Error OpenAI (' + resp.status + ')');
-        }
-
-        const data = await resp.json();
-        const text =
-          data &&
-          data.choices &&
-          data.choices[0] &&
-          data.choices[0].message &&
-          data.choices[0].message.content;
-        if (!text) {
-          throw new Error('Respuesta vacía de OpenAI');
-        }
-        return normalizeAICropResult(parseAIJsonText(text));
-      }
-
-      async function detectDocumentWithAI(sourceCanvas, apiKey) {
-        const base64Jpeg = await encodeCanvasForAI(sourceCanvas);
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10000);
-        try {
-          const cleanKey = apiKey.trim();
-          if (cleanKey.startsWith('sk-')) {
-            return await callOpenAIVision(base64Jpeg, cleanKey, controller.signal);
-          }
-          return await callGeminiVision(base64Jpeg, cleanKey, controller.signal);
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-
       async function ingestImageBlobs(filesOrBlobs) {
         const items = Array.from(filesOrBlobs || []).filter(isAcceptedImage);
         if (items.length === 0) {
@@ -4556,21 +3427,13 @@
           return;
         }
 
-        const useAI = ensureActiveAiKey();
-        setProcessing(
-          true,
-          useAI
-            ? `Recortando con IA (0/${items.length})...`
-            : `Recortando bordes (0/${items.length})...`
-        );
+        setProcessing(true, `Mejorando nitidez (0/${items.length})...`);
         await paintYield();
 
         const results = new Array(items.length).fill(null);
         let nextIndex = 0;
         let completed = 0;
         let failed = 0;
-        let aiFallbackUsed = false;
-        let aiAuthErrorMsg = '';
 
         async function processOne(idx) {
           try {
@@ -4580,24 +3443,8 @@
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
+            // Conserva la imagen completa sin recorte automático; solo mejora nitidez de letras
             const settings = defaultSettingsForMode(state.defaultMode);
-            if (useAI) {
-              try {
-                const aiRes = await detectDocumentWithAI(canvas, state.aiKey);
-                settings.corners = aiRes.corners;
-                settings.rotation = aiRes.rotation;
-              } catch (aiErr) {
-                if (aiErr && aiErr.isAuthError) {
-                  aiAuthErrorMsg = aiErr.message;
-                } else {
-                  aiFallbackUsed = true;
-                }
-                settings.corners = await runImageTask('detectCorners', imgData);
-              }
-            } else {
-              settings.corners = await runImageTask('detectCorners', imgData);
-            }
-
             const enhanced = await runImageTask('process', imgData, settings);
             const processedBlob = await rgbaToJpegBlob(
               enhanced.data,
@@ -4621,9 +3468,7 @@
             failed++;
           } finally {
             completed++;
-            els.processingText.textContent = useAI
-              ? `Recortando con IA (${completed}/${items.length})...`
-              : `Recortando bordes (${completed}/${items.length})...`;
+            els.processingText.textContent = `Mejorando nitidez (${completed}/${items.length})...`;
           }
         }
 
@@ -4655,19 +3500,11 @@
 
           if (added > 0) {
             renderPages();
-            if (aiAuthErrorMsg) {
-              syncAiUI(true);
-              showToast(`${aiAuthErrorMsg} (se usó recorte local)`);
-            } else if (aiFallbackUsed) {
-              showToast(`${added} páginas añadidas (respaldo local por red/cuota IA)`);
-            } else {
-              const suffix = useAI ? ' con IA' : '';
-              const baseMsg =
-                added === 1
-                  ? `Página recortada y optimizada${suffix}`
-                  : `${added} páginas recortadas y optimizadas${suffix}`;
-              showToast(failed > 0 ? `${baseMsg} (${failed} no compatible)` : baseMsg);
-            }
+            const baseMsg =
+              added === 1
+                ? 'Página optimizada con letras nítidas'
+                : `${added} páginas optimizadas con letras nítidas`;
+            showToast(failed > 0 ? `${baseMsg} (${failed} no compatible)` : baseMsg);
           } else if (failed > 0) {
             showToast('No se pudieron leer las imágenes seleccionadas');
           }
@@ -5144,52 +3981,6 @@
       }
 
       function bindEvents() {
-        if (els.aiStatusBtn) {
-          els.aiStatusBtn.addEventListener('click', () => {
-            const isHidden = els.aiConfigPanel && els.aiConfigPanel.classList.contains('hidden');
-            syncAiUI(isHidden);
-          });
-        }
-        if (els.saveAiKeyBtn) {
-          els.saveAiKeyBtn.addEventListener('click', () => {
-            const val = (els.aiKeyInput ? els.aiKeyInput.value : '').trim();
-            if (!val || val.length < 12) {
-              showToast('Pega una clave válida de Gemini (AIza...) o ChatGPT (sk-...)');
-              return;
-            }
-            state.aiKey = val;
-            state.preferredGeminiModel = null;
-            persistAiKey(val);
-            syncAiUI(false);
-            showToast('IA activada para recorte automático');
-          });
-        }
-        if (els.aiKeyInput && els.saveAiKeyBtn) {
-          els.aiKeyInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              els.saveAiKeyBtn.click();
-            }
-          });
-        }
-        if (els.aiKeyInput && els.saveAiKeyBtn) {
-          els.aiKeyInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              els.saveAiKeyBtn.click();
-            }
-          });
-        }
-        if (els.clearAiKeyBtn) {
-          els.clearAiKeyBtn.addEventListener('click', () => {
-            state.aiKey = '';
-            state.preferredGeminiModel = null;
-            persistAiKey('');
-            syncAiUI(true);
-            showToast('Clave IA borrada');
-          });
-        }
-
         // Direct listeners on every static multiple-gallery input
         [els.emptyGalleryInput, els.galleryInput, els.camFallbackGalleryInput].forEach((input) => {
           if (input) {
@@ -5316,30 +4107,6 @@
           setCropModeUI(false);
         });
 
-        els.autoCropBtn.addEventListener('click', async () => {
-          if (!state.editor.workingImageData || !state.editor.draftSettings) return;
-          const page = state.pages.find((p) => p.id === state.editor.pageId);
-          if (ensureActiveAiKey() && page && page.originalBlob) {
-            els.editorBusy.classList.remove('hidden');
-            try {
-              const canvas = await decodeFileToCanvas(page.originalBlob, 1024);
-              const aiRes = await detectDocumentWithAI(canvas, state.aiKey);
-              state.editor.draftSettings.corners = aiRes.corners;
-              state.editor.draftSettings.rotation = aiRes.rotation;
-              if (cropOverlay) cropOverlay.setCorners(aiRes.corners);
-              showToast('Bordes detectados con IA');
-              return;
-            } catch (_err) {
-              // Fall back cleanly to local detector
-            } finally {
-              els.editorBusy.classList.add('hidden');
-            }
-          }
-          const detected = await runImageTask('detectCorners', state.editor.workingImageData);
-          state.editor.draftSettings.corners = detected;
-          if (cropOverlay) cropOverlay.setCorners(detected);
-        });
-
         els.fullCropBtn.addEventListener('click', () => {
           if (!state.editor.draftSettings) return;
           const full = [
@@ -5446,8 +4213,6 @@
       }
 
       async function init() {
-        state.aiKey = loadAiKey();
-        syncAiUI();
         initWorker();
         bindEvents();
         registerServiceWorker();
