@@ -197,6 +197,28 @@
       padding: 2px 6px;
     }
 
+    .preset-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-toggle-pill {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #94a3b8;
+    }
+
+    .btn-toggle-pill.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: #10b981;
+      color: #6ee7b7;
+    }
+
     .chip-scroll {
       display: flex;
       gap: 8px;
@@ -1043,7 +1065,7 @@
         </svg>
         <div class="brand-text">
           <h1>DocScan PDF</h1>
-          <span class="subtitle">Escáner local • v4</span>
+          <span class="subtitle">Escáner local • v5</span>
         </div>
       </div>
 
@@ -1067,7 +1089,10 @@
     <section class="preset-strip" aria-label="Filtro automático para nuevas páginas">
       <div class="preset-header">
         <span class="preset-label">Mejora automática:</span>
-        <button id="applyAllBtn" type="button" class="btn-link hidden">Aplicar a todas</button>
+        <div class="preset-header-actions">
+          <button id="autoCropToggleBtn" type="button" class="btn-toggle-pill active" aria-pressed="true">Recorte auto: ON</button>
+          <button id="applyAllBtn" type="button" class="btn-link hidden">Aplicar a todas</button>
+        </div>
       </div>
       <div id="presetBar" class="chip-scroll">
         <button type="button" class="preset-chip active" data-mode="doc_color">Documento Color</button>
@@ -1358,6 +1383,15 @@
           { x: 0.97, y: 0.03 },
           { x: 0.97, y: 0.97 },
           { x: 0.03, y: 0.97 }
+        ];
+      }
+
+      function fullRectCorners() {
+        return [
+          { x: 0, y: 0 },
+          { x: 1, y: 0 },
+          { x: 1, y: 1 },
+          { x: 0, y: 1 }
         ];
       }
 
@@ -1886,8 +1920,9 @@
         const scale = maxDim > 240 ? maxDim / 240 : 1;
         const dw = Math.max(24, Math.round(w / scale));
         const dh = Math.max(24, Math.round(h / scale));
+        const total = dw * dh;
 
-        const small = new Float32Array(dw * dh);
+        const small = new Float32Array(total);
         for (let y = 0; y < dh; y++) {
           const sy = Math.min(h - 1, Math.round(y * scale));
           for (let x = 0; x < dw; x++) {
@@ -1901,22 +1936,100 @@
         const blurred = boxBlurFloat(small, dw, dh, 2);
         const otsu = computeOtsuThreshold(blurred);
 
-        if (otsu.betweenVar < 350) {
-          return defaultCorners();
+        if (otsu.betweenVar < 220) {
+          return fullRectCorners();
         }
 
-        const mask = new Uint8Array(dw * dh);
+        const mask = new Uint8Array(total);
         let fgCount = 0;
-        for (let i = 0; i < blurred.length; i++) {
+        for (let i = 0; i < total; i++) {
           if (blurred[i] >= otsu.threshold) {
             mask[i] = 1;
             fgCount++;
           }
         }
 
-        const fgRatio = fgCount / mask.length;
-        if (fgRatio < 0.15 || fgRatio > 0.94) {
-          return defaultCorners();
+        const fgRatio = fgCount / total;
+        if (fgRatio < 0.12 || fgRatio > 0.94) {
+          return fullRectCorners();
+        }
+
+        // Majority filter (3x3) to remove stray speckles on desk/background
+        const cleanMask = new Uint8Array(total);
+        for (let y = 1; y < dh - 1; y++) {
+          for (let x = 1; x < dw - 1; x++) {
+            const idx = y * dw + x;
+            if (!mask[idx]) continue;
+            let neighbors = 0;
+            for (let ky = -1; ky <= 1; ky++) {
+              for (let kx = -1; kx <= 1; kx++) {
+                neighbors += mask[(y + ky) * dw + (x + kx)];
+              }
+            }
+            if (neighbors >= 6) {
+              cleanMask[idx] = 1;
+            }
+          }
+        }
+
+        // Connected-component labeling to isolate ONLY the largest bright sheet
+        const labels = new Int32Array(total);
+        const queue = new Int32Array(total);
+        let currentLabel = 0;
+        let bestLabel = 0;
+        let bestCount = 0;
+
+        for (let i = 0; i < total; i++) {
+          if (!cleanMask[i] || labels[i] !== 0) continue;
+          currentLabel++;
+          let head = 0;
+          let tail = 0;
+          queue[tail++] = i;
+          labels[i] = currentLabel;
+
+          while (head < tail) {
+            const cur = queue[head++];
+            const cx = cur % dw;
+            const cy = (cur / dw) | 0;
+
+            if (cx > 0) {
+              const ni = cur - 1;
+              if (cleanMask[ni] && labels[ni] === 0) {
+                labels[ni] = currentLabel;
+                queue[tail++] = ni;
+              }
+            }
+            if (cx + 1 < dw) {
+              const ni = cur + 1;
+              if (cleanMask[ni] && labels[ni] === 0) {
+                labels[ni] = currentLabel;
+                queue[tail++] = ni;
+              }
+            }
+            if (cy > 0) {
+              const ni = cur - dw;
+              if (cleanMask[ni] && labels[ni] === 0) {
+                labels[ni] = currentLabel;
+                queue[tail++] = ni;
+              }
+            }
+            if (cy + 1 < dh) {
+              const ni = cur + dw;
+              if (cleanMask[ni] && labels[ni] === 0) {
+                labels[ni] = currentLabel;
+                queue[tail++] = ni;
+              }
+            }
+          }
+
+          if (tail > bestCount) {
+            bestCount = tail;
+            bestLabel = currentLabel;
+          }
+        }
+
+        if (bestLabel === 0 || bestCount / total < 0.12) {
+          return fullRectCorners();
         }
 
         let minSum = Infinity;
@@ -1928,18 +2041,9 @@
         let br = null;
         let bl = null;
 
-        for (let y = 2; y < dh - 2; y++) {
-          for (let x = 2; x < dw - 2; x++) {
-            const idx = y * dw + x;
-            if (!mask[idx]) continue;
-            let neighbors = 0;
-            for (let ky = -1; ky <= 1; ky++) {
-              for (let kx = -1; kx <= 1; kx++) {
-                neighbors += mask[(y + ky) * dw + (x + kx)];
-              }
-            }
-            if (neighbors < 7) continue;
-
+        for (let y = 1; y < dh - 1; y++) {
+          for (let x = 1; x < dw - 1; x++) {
+            if (labels[y * dw + x] !== bestLabel) continue;
             const s = x + y;
             const d = x - y;
             if (s < minSum) {
@@ -1962,12 +2066,12 @@
         }
 
         if (!tl || !tr || !br || !bl) {
-          return defaultCorners();
+          return fullRectCorners();
         }
 
         const quad = [tl, tr, br, bl].map((p) => ({
-          x: clamp(p.x, 0.01, 0.99),
-          y: clamp(p.y, 0.01, 0.99)
+          x: clamp(p.x, 0.005, 0.995),
+          y: clamp(p.y, 0.005, 0.995)
         }));
 
         let area = 0;
@@ -1978,14 +2082,14 @@
           const c = quad[(i + 2) % 4];
           area += a.x * b.y - b.x * a.y;
           const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-          if (Math.abs(cross) < 1e-4) return defaultCorners();
+          if (Math.abs(cross) < 1e-4) return fullRectCorners();
           const s = cross > 0 ? 1 : -1;
           if (sign === 0) sign = s;
-          else if (sign !== s) return defaultCorners();
+          else if (sign !== s) return fullRectCorners();
         }
         area = Math.abs(area) * 0.5;
-        if (area < 0.15 || area > 0.96) {
-          return defaultCorners();
+        if (area < 0.12 || area > 0.96) {
+          return fullRectCorners();
         }
 
         return quad;
@@ -2934,6 +3038,7 @@
       const state = {
         pages: [],
         defaultMode: 'doc_color',
+        autoCrop: true,
         deferredInstallPrompt: null,
         editor: {
           pageId: null,
@@ -2970,6 +3075,7 @@
         clearAllBtn: document.getElementById('clearAllBtn'),
         helpBtn: document.getElementById('helpBtn'),
         presetBar: document.getElementById('presetBar'),
+        autoCropToggleBtn: document.getElementById('autoCropToggleBtn'),
         applyAllBtn: document.getElementById('applyAllBtn'),
         processingBanner: document.getElementById('processingBanner'),
         processingText: document.getElementById('processingText'),
@@ -3555,6 +3661,11 @@
               const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
               const settings = defaultSettingsForMode(state.defaultMode);
+              if (state.autoCrop) {
+                els.processingText.textContent = `Detectando bordes (${i + 1}/${items.length})...`;
+                settings.corners = await runImageTask('detectCorners', imgData);
+              }
+              els.processingText.textContent = `Recortando y mejorando letras (${i + 1}/${items.length})...`;
               const enhanced = await runImageTask('process', imgData, settings);
               const processedBlob = await rgbaToJpegBlob(
                 enhanced.data,
@@ -4111,6 +4222,15 @@
           chip.classList.add('active');
           state.defaultMode = chip.dataset.mode;
         });
+
+        if (els.autoCropToggleBtn) {
+          els.autoCropToggleBtn.addEventListener('click', () => {
+            state.autoCrop = !state.autoCrop;
+            els.autoCropToggleBtn.classList.toggle('active', state.autoCrop);
+            els.autoCropToggleBtn.setAttribute('aria-pressed', String(state.autoCrop));
+            els.autoCropToggleBtn.textContent = state.autoCrop ? 'Recorte auto: ON' : 'Recorte auto: OFF';
+          });
+        }
 
         els.applyAllBtn.addEventListener('click', () => {
           applyModeToAllPages(state.defaultMode);
