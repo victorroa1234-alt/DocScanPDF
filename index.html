@@ -1065,7 +1065,7 @@
         </svg>
         <div class="brand-text">
           <h1>DocScan PDF</h1>
-          <span class="subtitle">Escáner local • v5</span>
+          <span class="subtitle">Escáner local • v6</span>
         </div>
       </div>
 
@@ -1922,177 +1922,351 @@
         const dh = Math.max(24, Math.round(h / scale));
         const total = dw * dh;
 
-        const small = new Float32Array(total);
+        const smallR = new Float32Array(total);
+        const smallG = new Float32Array(total);
+        const smallB = new Float32Array(total);
+        const smallLum = new Float32Array(total);
+
         for (let y = 0; y < dh; y++) {
           const sy = Math.min(h - 1, Math.round(y * scale));
           for (let x = 0; x < dw; x++) {
             const sx = Math.min(w - 1, Math.round(x * scale));
             const idx = (sy * w + sx) * 4;
-            small[y * dw + x] =
-              0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+            const i = y * dw + x;
+            const r = rgba[idx];
+            const g = rgba[idx + 1];
+            const b = rgba[idx + 2];
+            smallR[i] = r;
+            smallG[i] = g;
+            smallB[i] = b;
+            smallLum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
           }
         }
 
-        const blurred = boxBlurFloat(small, dw, dh, 2);
-        const otsu = computeOtsuThreshold(blurred);
-
-        if (otsu.betweenVar < 220) {
-          return fullRectCorners();
-        }
-
-        const mask = new Uint8Array(total);
-        let fgCount = 0;
-        for (let i = 0; i < total; i++) {
-          if (blurred[i] >= otsu.threshold) {
-            mask[i] = 1;
-            fgCount++;
-          }
-        }
-
-        const fgRatio = fgCount / total;
-        if (fgRatio < 0.12 || fgRatio > 0.94) {
-          return fullRectCorners();
-        }
-
-        // Majority filter (3x3) to remove stray speckles on desk/background
-        const cleanMask = new Uint8Array(total);
+        // Compute Sobel edge magnitude (high on text, ID photos, logos, and paper borders)
+        const edgeMap = new Float32Array(total);
         for (let y = 1; y < dh - 1; y++) {
           for (let x = 1; x < dw - 1; x++) {
-            const idx = y * dw + x;
-            if (!mask[idx]) continue;
-            let neighbors = 0;
-            for (let ky = -1; ky <= 1; ky++) {
-              for (let kx = -1; kx <= 1; kx++) {
-                neighbors += mask[(y + ky) * dw + (x + kx)];
-              }
-            }
-            if (neighbors >= 6) {
-              cleanMask[idx] = 1;
-            }
+            const tl = smallLum[(y - 1) * dw + (x - 1)];
+            const tc = smallLum[(y - 1) * dw + x];
+            const tr = smallLum[(y - 1) * dw + (x + 1)];
+            const ml = smallLum[y * dw + (x - 1)];
+            const mr = smallLum[y * dw + (x + 1)];
+            const bl = smallLum[(y + 1) * dw + (x - 1)];
+            const bc = smallLum[(y + 1) * dw + x];
+            const br = smallLum[(y + 1) * dw + (x + 1)];
+            const gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
+            const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+            edgeMap[y * dw + x] = Math.min(255, Math.hypot(gx, gy) * 0.35);
           }
         }
 
-        // Connected-component labeling to isolate ONLY the largest bright sheet
-        const labels = new Int32Array(total);
-        const queue = new Int32Array(total);
-        let currentLabel = 0;
-        let bestLabel = 0;
-        let bestCount = 0;
+        // Estimate outer-border background color (desk/table around the centered doc/ID)
+        const ringX = Math.max(2, Math.round(dw * 0.05));
+        const ringY = Math.max(2, Math.round(dh * 0.05));
+        const ringR = [];
+        const ringG = [];
+        const ringB = [];
+        for (let y = 0; y < dh; y += 2) {
+          for (let x = 0; x < dw; x += 2) {
+            if (x < ringX || x >= dw - ringX || y < ringY || y >= dh - ringY) {
+              const i = y * dw + x;
+              ringR.push(smallR[i]);
+              ringG.push(smallG[i]);
+              ringB.push(smallB[i]);
+            }
+          }
+        }
+        ringR.sort((a, b) => a - b);
+        ringG.sort((a, b) => a - b);
+        ringB.sort((a, b) => a - b);
+        const mid = (ringR.length / 2) | 0;
+        const bgR = ringR[mid] || 0;
+        const bgG = ringG[mid] || 0;
+        const bgB = ringB[mid] || 0;
 
+        // Color distance from outer-border background (handles colored IDs & light wood desks)
+        const colorDist = new Float32Array(total);
         for (let i = 0; i < total; i++) {
-          if (!cleanMask[i] || labels[i] !== 0) continue;
-          currentLabel++;
-          let head = 0;
-          let tail = 0;
-          queue[tail++] = i;
-          labels[i] = currentLabel;
+          const dr = smallR[i] - bgR;
+          const dg = smallG[i] - bgG;
+          const db = smallB[i] - bgB;
+          colorDist[i] = Math.min(255, Math.hypot(dr, dg, db) * 0.72);
+        }
 
-          while (head < tail) {
-            const cur = queue[head++];
-            const cx = cur % dw;
-            const cy = (cur / dw) | 0;
+        const blurDist = boxBlurFloat(colorDist, dw, dh, 2);
+        const blurLum = boxBlurFloat(smallLum, dw, dh, 2);
+        const otsuDist = computeOtsuThreshold(blurDist);
+        const otsuLum = computeOtsuThreshold(blurLum);
 
-            if (cx > 0) {
-              const ni = cur - 1;
-              if (cleanMask[ni] && labels[ni] === 0) {
-                labels[ni] = currentLabel;
-                queue[tail++] = ni;
-              }
+        let ringFgDist = 0;
+        let ringSamples = 0;
+        for (let y = 0; y < dh; y += 2) {
+          for (let x = 0; x < dw; x += 2) {
+            if (x < ringX || x >= dw - ringX || y < ringY || y >= dh - ringY) {
+              ringSamples++;
+              if (blurDist[y * dw + x] >= otsuDist.threshold) ringFgDist++;
             }
-            if (cx + 1 < dw) {
-              const ni = cur + 1;
-              if (cleanMask[ni] && labels[ni] === 0) {
-                labels[ni] = currentLabel;
-                queue[tail++] = ni;
-              }
-            }
-            if (cy > 0) {
-              const ni = cur - dw;
-              if (cleanMask[ni] && labels[ni] === 0) {
-                labels[ni] = currentLabel;
-                queue[tail++] = ni;
-              }
-            }
-            if (cy + 1 < dh) {
-              const ni = cur + dw;
-              if (cleanMask[ni] && labels[ni] === 0) {
-                labels[ni] = currentLabel;
-                queue[tail++] = ni;
+          }
+        }
+        const ringFgRatio = ringFgDist / Math.max(1, ringSamples);
+
+        let rawMask = null;
+        if (otsuDist.betweenVar >= 160 && ringFgRatio < 0.35) {
+          rawMask = new Uint8Array(total);
+          for (let i = 0; i < total; i++) {
+            if (blurDist[i] >= otsuDist.threshold) rawMask[i] = 1;
+          }
+        } else if (otsuLum.betweenVar >= 220) {
+          rawMask = new Uint8Array(total);
+          for (let i = 0; i < total; i++) {
+            if (blurLum[i] >= otsuLum.threshold) rawMask[i] = 1;
+          }
+        }
+
+        function validateAndPadQuad(pts) {
+          if (!pts) return null;
+          let cx = 0;
+          let cy = 0;
+          for (let i = 0; i < 4; i++) {
+            cx += pts[i].x;
+            cy += pts[i].y;
+          }
+          cx *= 0.25;
+          cy *= 0.25;
+
+          // 1.2% outward safety margin so text/signatures/ID borders are never clipped
+          const pad = 0.012;
+          const quad = pts.map((p) => ({
+            x: clamp(p.x + (p.x >= cx ? pad : -pad), 0.005, 0.995),
+            y: clamp(p.y + (p.y >= cy ? pad : -pad), 0.005, 0.995)
+          }));
+
+          let area = 0;
+          let sign = 0;
+          for (let i = 0; i < 4; i++) {
+            const a = quad[i];
+            const b = quad[(i + 1) % 4];
+            const c = quad[(i + 2) % 4];
+            area += a.x * b.y - b.x * a.y;
+            const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+            if (Math.abs(cross) < 1e-4) return null;
+            const s = cross > 0 ? 1 : -1;
+            if (sign === 0) sign = s;
+            else if (sign !== s) return null;
+          }
+          area = Math.abs(area) * 0.5;
+          if (area < 0.10 || area > 0.96) return null;
+
+          if (
+            area > 0.92 &&
+            quad[0].x < 0.035 &&
+            quad[0].y < 0.035 &&
+            quad[1].x > 0.965 &&
+            quad[2].y > 0.965
+          ) {
+            return fullRectCorners();
+          }
+          return quad;
+        }
+
+        if (rawMask) {
+          // 3x3 morphological closing (dilate then erode) to bridge dark text/lines inside IDs & docs
+          const dilated = new Uint8Array(total);
+          for (let y = 1; y < dh - 1; y++) {
+            for (let x = 1; x < dw - 1; x++) {
+              const idx = y * dw + x;
+              if (
+                rawMask[idx] ||
+                rawMask[idx - 1] ||
+                rawMask[idx + 1] ||
+                rawMask[idx - dw] ||
+                rawMask[idx + dw]
+              ) {
+                dilated[idx] = 1;
               }
             }
           }
 
-          if (tail > bestCount) {
-            bestCount = tail;
-            bestLabel = currentLabel;
+          const closedMask = new Uint8Array(total);
+          let fgCount = 0;
+          for (let y = 1; y < dh - 1; y++) {
+            for (let x = 1; x < dw - 1; x++) {
+              const idx = y * dw + x;
+              if (!dilated[idx]) continue;
+              let neighbors = 0;
+              for (let ky = -1; ky <= 1; ky++) {
+                for (let kx = -1; kx <= 1; kx++) {
+                  neighbors += dilated[(y + ky) * dw + (x + kx)];
+                }
+              }
+              if (neighbors >= 6) {
+                closedMask[idx] = 1;
+                fgCount++;
+              }
+            }
+          }
+
+          if (fgCount / total >= 0.10 && fgCount / total <= 0.94) {
+            const labels = new Int32Array(total);
+            const queue = new Int32Array(total);
+            let currentLabel = 0;
+            let bestLabel = 0;
+            let bestScore = -1;
+
+            for (let i = 0; i < total; i++) {
+              if (!closedMask[i] || labels[i] !== 0) continue;
+              currentLabel++;
+              let head = 0;
+              let tail = 0;
+              queue[tail++] = i;
+              labels[i] = currentLabel;
+
+              let sumX = 0;
+              let sumY = 0;
+              let edgeSum = 0;
+              let borderTouches = 0;
+
+              while (head < tail) {
+                const cur = queue[head++];
+                const cx = cur % dw;
+                const cy = (cur / dw) | 0;
+                sumX += cx;
+                sumY += cy;
+                edgeSum += edgeMap[cur];
+                if (cx <= 2 || cx >= dw - 3 || cy <= 2 || cy >= dh - 3) {
+                  borderTouches++;
+                }
+
+                if (cx > 0) {
+                  const ni = cur - 1;
+                  if (closedMask[ni] && labels[ni] === 0) {
+                    labels[ni] = currentLabel;
+                    queue[tail++] = ni;
+                  }
+                }
+                if (cx + 1 < dw) {
+                  const ni = cur + 1;
+                  if (closedMask[ni] && labels[ni] === 0) {
+                    labels[ni] = currentLabel;
+                    queue[tail++] = ni;
+                  }
+                }
+                if (cy > 0) {
+                  const ni = cur - dw;
+                  if (closedMask[ni] && labels[ni] === 0) {
+                    labels[ni] = currentLabel;
+                    queue[tail++] = ni;
+                  }
+                }
+                if (cy + 1 < dh) {
+                  const ni = cur + dw;
+                  if (closedMask[ni] && labels[ni] === 0) {
+                    labels[ni] = currentLabel;
+                    queue[tail++] = ni;
+                  }
+                }
+              }
+
+              if (tail / total < 0.08) continue;
+
+              // Center-weighted + text/edge-density scoring (90% centered document/ID prior)
+              const cxMean = sumX / (tail * (dw - 1));
+              const cyMean = sumY / (tail * (dh - 1));
+              const centerDist = Math.hypot(cxMean - 0.5, cyMean - 0.5);
+              const centerBonus = Math.max(0.15, 1.45 - centerDist * 2.2);
+              const edgeDensity = edgeSum / tail;
+              const edgeFactor = 0.6 + Math.min(2.0, edgeDensity / 18.0);
+              const borderPenalty = borderTouches > tail * 0.28 ? 0.35 : 1.0;
+              const score = tail * centerBonus * edgeFactor * borderPenalty;
+
+              if (score > bestScore) {
+                bestScore = score;
+                bestLabel = currentLabel;
+              }
+            }
+
+            if (bestLabel !== 0) {
+              let minSum = Infinity;
+              let maxSum = -Infinity;
+              let minDiff = Infinity;
+              let maxDiff = -Infinity;
+              let tl = null;
+              let tr = null;
+              let br = null;
+              let bl = null;
+
+              for (let y = 1; y < dh - 1; y++) {
+                for (let x = 1; x < dw - 1; x++) {
+                  if (labels[y * dw + x] !== bestLabel) continue;
+                  const s = x + y;
+                  const d = x - y;
+                  if (s < minSum) {
+                    minSum = s;
+                    tl = { x: x / (dw - 1), y: y / (dh - 1) };
+                  }
+                  if (s > maxSum) {
+                    maxSum = s;
+                    br = { x: x / (dw - 1), y: y / (dh - 1) };
+                  }
+                  if (d > maxDiff) {
+                    maxDiff = d;
+                    tr = { x: x / (dw - 1), y: y / (dh - 1) };
+                  }
+                  if (d < minDiff) {
+                    minDiff = d;
+                    bl = { x: x / (dw - 1), y: y / (dh - 1) };
+                  }
+                }
+              }
+
+              if (tl && tr && br && bl) {
+                const valid = validateAndPadQuad([tl, tr, br, bl]);
+                if (valid) return valid;
+              }
+            }
           }
         }
 
-        if (bestLabel === 0 || bestCount / total < 0.12) {
-          return fullRectCorners();
-        }
-
-        let minSum = Infinity;
-        let maxSum = -Infinity;
-        let minDiff = Infinity;
-        let maxDiff = -Infinity;
-        let tl = null;
-        let tr = null;
-        let br = null;
-        let bl = null;
-
-        for (let y = 1; y < dh - 1; y++) {
-          for (let x = 1; x < dw - 1; x++) {
-            if (labels[y * dw + x] !== bestLabel) continue;
-            const s = x + y;
-            const d = x - y;
-            if (s < minSum) {
-              minSum = s;
-              tl = { x: x / (dw - 1), y: y / (dh - 1) };
-            }
-            if (s > maxSum) {
-              maxSum = s;
-              br = { x: x / (dw - 1), y: y / (dh - 1) };
-            }
-            if (d > maxDiff) {
-              maxDiff = d;
-              tr = { x: x / (dw - 1), y: y / (dh - 1) };
-            }
-            if (d < minDiff) {
-              minDiff = d;
-              bl = { x: x / (dw - 1), y: y / (dh - 1) };
+        // Fallback: centered edge-density bounding box (white paper on light/white desk)
+        const marginX = Math.max(3, Math.round(dw * 0.04));
+        const marginY = Math.max(3, Math.round(dh * 0.04));
+        let minEX = dw;
+        let maxEX = 0;
+        let minEY = dh;
+        let maxEY = 0;
+        let strongEdges = 0;
+        for (let y = marginY; y < dh - marginY; y++) {
+          for (let x = marginX; x < dw - marginX; x++) {
+            if (edgeMap[y * dw + x] > 26) {
+              strongEdges++;
+              if (x < minEX) minEX = x;
+              if (x > maxEX) maxEX = x;
+              if (y < minEY) minEY = y;
+              if (y > maxEY) maxEY = y;
             }
           }
         }
 
-        if (!tl || !tr || !br || !bl) {
-          return fullRectCorners();
+        if (strongEdges > 25 && maxEX > minEX + 12 && maxEY > minEY + 12) {
+          const padX = 0.035;
+          const padY = 0.035;
+          const x0 = clamp(minEX / (dw - 1) - padX, 0.005, 0.995);
+          const y0 = clamp(minEY / (dh - 1) - padY, 0.005, 0.995);
+          const x1 = clamp(maxEX / (dw - 1) + padX, 0.005, 0.995);
+          const y1 = clamp(maxEY / (dh - 1) + padY, 0.005, 0.995);
+          const boxArea = (x1 - x0) * (y1 - y0);
+          if (boxArea >= 0.14 && boxArea <= 0.86) {
+            return [
+              { x: x0, y: y0 },
+              { x: x1, y: y0 },
+              { x: x1, y: y1 },
+              { x: x0, y: y1 }
+            ];
+          }
         }
 
-        const quad = [tl, tr, br, bl].map((p) => ({
-          x: clamp(p.x, 0.005, 0.995),
-          y: clamp(p.y, 0.005, 0.995)
-        }));
-
-        let area = 0;
-        let sign = 0;
-        for (let i = 0; i < 4; i++) {
-          const a = quad[i];
-          const b = quad[(i + 1) % 4];
-          const c = quad[(i + 2) % 4];
-          area += a.x * b.y - b.x * a.y;
-          const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-          if (Math.abs(cross) < 1e-4) return fullRectCorners();
-          const s = cross > 0 ? 1 : -1;
-          if (sign === 0) sign = s;
-          else if (sign !== s) return fullRectCorners();
-        }
-        area = Math.abs(area) * 0.5;
-        if (area < 0.12 || area > 0.96) {
-          return fullRectCorners();
-        }
-
-        return quad;
+        return fullRectCorners();
       }
 
       function enhanceDocument(srcRGBA, srcW, srcH, options) {
