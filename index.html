@@ -168,6 +168,69 @@
       font-weight: 700;
     }
 
+    .btn-ai-status {
+      min-height: 32px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.5);
+      color: #fcd34d;
+      font-size: 0.74rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .btn-ai-status.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #6ee7b7;
+    }
+
+    .ai-config-panel {
+      padding: 10px 16px 12px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .ai-config-inner {
+      max-width: 680px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ai-config-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 10px;
+      font-size: 0.8rem;
+      color: #cbd5e1;
+      line-height: 1.35;
+    }
+
+    .ai-key-link {
+      color: #38bdf8;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .ai-key-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ai-key-row .text-input {
+      min-width: 0;
+      flex: 1;
+      min-height: 38px;
+      font-size: 0.84rem;
+    }
+
     /* Preset Strip */
     .preset-strip {
       padding: 10px 16px 12px;
@@ -1086,11 +1149,12 @@
         </svg>
         <div class="brand-text">
           <h1>DocScan PDF</h1>
-          <span class="subtitle">Escáner local • v8</span>
+          <span class="subtitle">Escáner local • v9 • IA</span>
         </div>
       </div>
 
       <div class="top-actions">
+        <button id="aiStatusBtn" type="button" class="btn-ai-status" title="Configurar IA de recorte">IA: Configurar</button>
         <span id="pageCountBadge" class="badge-count" aria-live="polite">0 págs</span>
         <button id="installBtn" type="button" class="btn-install hidden">Instalar</button>
         <button id="clearAllBtn" type="button" class="btn-icon hidden" title="Vaciar todo" aria-label="Vaciar todas las páginas">
@@ -1098,6 +1162,21 @@
         </button>
       </div>
     </header>
+
+    <!-- One-time AI Key Setup Panel (auto-hides once saved) -->
+    <section id="aiConfigPanel" class="ai-config-panel" aria-label="Configurar recorte con IA">
+      <div class="ai-config-inner">
+        <div class="ai-config-head">
+          <span><strong>Recorte con IA:</strong> pega una sola vez tu clave gratis de Gemini (o ChatGPT)</span>
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-key-link">Obtener clave gratis &rarr;</a>
+        </div>
+        <div class="ai-key-row">
+          <input id="aiKeyInput" type="password" class="text-input" placeholder="Clave AIza... (Gemini) o sk-... (ChatGPT)" autocomplete="off">
+          <button id="saveAiKeyBtn" type="button" class="btn-primary btn-sm">Guardar</button>
+          <button id="clearAiKeyBtn" type="button" class="btn-secondary btn-sm hidden">Borrar</button>
+        </div>
+      </div>
+    </section>
 
     <!-- Automatic Filter Preset Strip -->
     <section class="preset-strip" aria-label="Filtro automático para nuevas páginas">
@@ -3452,6 +3531,7 @@
       'use strict';
 
       const MAX_WORKING_SIDE = 1800;
+      const AI_KEY_STORAGE = 'docscan_ai_key';
       const MODE_LABELS = {
         doc_color: 'Color',
         doc_bw: 'Texto B&N',
@@ -3463,6 +3543,8 @@
       const state = {
         pages: [],
         defaultMode: 'doc_color',
+        aiKey: '',
+        preferredGeminiModel: null,
         deferredInstallPrompt: null,
         editor: {
           pageId: null,
@@ -3493,6 +3575,11 @@
       };
 
       const els = {
+        aiStatusBtn: document.getElementById('aiStatusBtn'),
+        aiConfigPanel: document.getElementById('aiConfigPanel'),
+        aiKeyInput: document.getElementById('aiKeyInput'),
+        saveAiKeyBtn: document.getElementById('saveAiKeyBtn'),
+        clearAiKeyBtn: document.getElementById('clearAiKeyBtn'),
         pageCountBadge: document.getElementById('pageCountBadge'),
         installBtn: document.getElementById('installBtn'),
         clearAllBtn: document.getElementById('clearAllBtn'),
@@ -4059,6 +4146,409 @@
         return /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(name);
       }
 
+      function fullRectCorners() {
+        return [
+          { x: 0, y: 0 },
+          { x: 1, y: 0 },
+          { x: 1, y: 1 },
+          { x: 0, y: 1 }
+        ];
+      }
+
+      function loadAiKey() {
+        try {
+          return (localStorage.getItem(AI_KEY_STORAGE) || '').trim();
+        } catch (_err) {
+          return '';
+        }
+      }
+
+      function persistAiKey(val) {
+        try {
+          if (val) localStorage.setItem(AI_KEY_STORAGE, val);
+          else localStorage.removeItem(AI_KEY_STORAGE);
+        } catch (_err) {
+          // Ignore storage restrictions
+        }
+      }
+
+      function syncAiUI(showOverride) {
+        const hasKey = Boolean(state.aiKey);
+        if (els.aiStatusBtn) {
+          els.aiStatusBtn.textContent = hasKey ? 'IA: Lista ✓' : 'IA: Configurar';
+          els.aiStatusBtn.classList.toggle('active', hasKey);
+        }
+        if (els.clearAiKeyBtn) {
+          els.clearAiKeyBtn.classList.toggle('hidden', !hasKey);
+        }
+        if (els.aiKeyInput) {
+          els.aiKeyInput.value = state.aiKey || '';
+        }
+        if (els.aiConfigPanel) {
+          const shouldShow = typeof showOverride === 'boolean' ? showOverride : !hasKey;
+          els.aiConfigPanel.classList.toggle('hidden', !shouldShow);
+        }
+      }
+
+      function ensureActiveAiKey() {
+        if (!state.aiKey && els.aiKeyInput) {
+          const typed = els.aiKeyInput.value.trim();
+          if (typed.length >= 12) {
+            state.aiKey = typed;
+            state.preferredGeminiModel = null;
+            persistAiKey(typed);
+            syncAiUI(false);
+          }
+        }
+        return Boolean(state.aiKey);
+      }
+
+      async function encodeCanvasForAI(sourceCanvas) {
+        const w = sourceCanvas.width;
+        const h = sourceCanvas.height;
+        const maxSide = 768;
+        const scale = Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
+        const tw = Math.max(1, Math.round(w * scale));
+        const th = Math.max(1, Math.round(h * scale));
+
+        const thumb = document.createElement('canvas');
+        thumb.width = tw;
+        thumb.height = th;
+        const ctx = thumb.getContext('2d');
+        ctx.drawImage(sourceCanvas, 0, 0, tw, th);
+
+        const dataUrl = thumb.toDataURL('image/jpeg', 0.74);
+        const commaIdx = dataUrl.indexOf(',');
+        return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      }
+
+      function normalizeAICropResult(parsed) {
+        const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+        const rawRot = Number(parsed && parsed.rotation) || 0;
+        const rotation = ((Math.round(rawRot / 90) * 90) % 360 + 360) % 360;
+
+        if (!parsed || parsed.found === false) {
+          return { corners: fullRectCorners(), rotation };
+        }
+
+        let boxQuad = null;
+        if (Array.isArray(parsed.box_2d) && parsed.box_2d.length === 4) {
+          const ymin = clamp01(Number(parsed.box_2d[0]) / 1000);
+          const xmin = clamp01(Number(parsed.box_2d[1]) / 1000);
+          const ymax = clamp01(Number(parsed.box_2d[2]) / 1000);
+          const xmax = clamp01(Number(parsed.box_2d[3]) / 1000);
+          if (
+            Number.isFinite(xmin) &&
+            Number.isFinite(ymin) &&
+            Number.isFinite(xmax) &&
+            Number.isFinite(ymax) &&
+            xmax - xmin >= 0.08 &&
+            ymax - ymin >= 0.08
+          ) {
+            boxQuad = [
+              { x: xmin, y: ymin },
+              { x: xmax, y: ymin },
+              { x: xmax, y: ymax },
+              { x: xmin, y: ymax }
+            ];
+          }
+        }
+
+        let chosen = null;
+        if (Array.isArray(parsed.corners) && parsed.corners.length === 4) {
+          const pts = parsed.corners.map((p) => ({
+            x: clamp01(Number(p && p.x) / 1000),
+            y: clamp01(Number(p && p.y) / 1000)
+          }));
+
+          const validNums = pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+          if (validNums) {
+            // Canonicalize to clockwise [tl, tr, br, bl] around centroid
+            const cx = (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25;
+            const cy = (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25;
+            const sorted = pts
+              .slice()
+              .sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+
+            let tlIdx = 0;
+            let bestSum = Infinity;
+            for (let i = 0; i < 4; i++) {
+              const s = sorted[i].x + sorted[i].y;
+              if (s < bestSum) {
+                bestSum = s;
+                tlIdx = i;
+              }
+            }
+            const ordered = [
+              sorted[tlIdx],
+              sorted[(tlIdx + 1) % 4],
+              sorted[(tlIdx + 2) % 4],
+              sorted[(tlIdx + 3) % 4]
+            ];
+
+            let convex = true;
+            let area = 0;
+            for (let i = 0; i < 4; i++) {
+              const a = ordered[i];
+              const b = ordered[(i + 1) % 4];
+              const c = ordered[(i + 2) % 4];
+              area += a.x * b.y - b.x * a.y;
+              const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+              if (cross <= 0.0005) {
+                convex = false;
+                break;
+              }
+            }
+            area = Math.abs(area) * 0.5;
+
+            let agreesWithBox = true;
+            if (boxQuad) {
+              const minX = Math.min(...ordered.map((p) => p.x));
+              const maxX = Math.max(...ordered.map((p) => p.x));
+              const minY = Math.min(...ordered.map((p) => p.y));
+              const maxY = Math.max(...ordered.map((p) => p.y));
+              if (
+                Math.abs(minX - boxQuad[0].x) > 0.16 ||
+                Math.abs(minY - boxQuad[0].y) > 0.16 ||
+                Math.abs(maxX - boxQuad[2].x) > 0.16 ||
+                Math.abs(maxY - boxQuad[2].y) > 0.16
+              ) {
+                agreesWithBox = false;
+              }
+            }
+
+            if (convex && area >= 0.05 && agreesWithBox) {
+              chosen = ordered;
+            }
+          }
+        }
+
+        if (!chosen) {
+          chosen = boxQuad || fullRectCorners();
+        }
+
+        // Apply 1.0% outward safety margin from centroid so text/signatures/ID edges are never cut
+        const cx = (chosen[0].x + chosen[1].x + chosen[2].x + chosen[3].x) * 0.25;
+        const cy = (chosen[0].y + chosen[1].y + chosen[2].y + chosen[3].y) * 0.25;
+        const pad = 0.01;
+        const padded = chosen.map((p) => ({
+          x: clamp01(p.x + (p.x >= cx ? pad : -pad)),
+          y: clamp01(p.y + (p.y >= cy ? pad : -pad))
+        }));
+
+        let finalArea = 0;
+        for (let i = 0; i < 4; i++) {
+          const a = padded[i];
+          const b = padded[(i + 1) % 4];
+          finalArea += a.x * b.y - b.x * a.y;
+        }
+        finalArea = Math.abs(finalArea) * 0.5;
+
+        if (finalArea >= 0.94 && rotation === 0) {
+          return { corners: fullRectCorners(), rotation: 0 };
+        }
+        if (finalArea >= 0.94) {
+          return { corners: fullRectCorners(), rotation };
+        }
+        return { corners: padded, rotation };
+      }
+
+      const AI_CROP_PROMPT =
+        'Locate the main document, paper sheet, contract, payslip, quote, receipt, or ID card (cedula de identidad) in this photo. ' +
+        'Most of the time it is near the center. Ignore surrounding table, desk, floor, hand, or background. ' +
+        'Return JSON with: ' +
+        '"found" (boolean: true if there is background to crop out; false if the document already fills >95% of the image), ' +
+        '"box_2d" ([ymin, xmin, ymax, xmax] integers 0-1000 tightly enclosing the entire document/card without cutting any text, photo, or signature), ' +
+        '"corners" (array of 4 {x,y} integer points 0-1000 in clockwise order [topLeft, topRight, bottomRight, bottomLeft] of the physical card/paper in the current image), ' +
+        '"rotation" (integer 0, 90, 180, or 270 clockwise degrees needed AFTER cropping so text reads upright).';
+
+      function parseAIJsonText(rawText) {
+        const cleaned = String(rawText || '')
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/```$/i, '')
+          .trim();
+        return JSON.parse(cleaned);
+      }
+
+      async function callGeminiVision(base64Jpeg, apiKey, signal) {
+        const candidates = [
+          { model: 'gemini-2.5-flash', disableThinking: true },
+          { model: 'gemini-2.5-flash-lite', disableThinking: true },
+          { model: 'gemini-flash-latest', disableThinking: false },
+          { model: 'gemini-2.0-flash', disableThinking: false }
+        ];
+        if (state.preferredGeminiModel) {
+          const idx = candidates.findIndex((c) => c.model === state.preferredGeminiModel);
+          if (idx > 0) {
+            const [hit] = candidates.splice(idx, 1);
+            candidates.unshift(hit);
+          }
+        }
+
+        const responseSchema = {
+          type: 'OBJECT',
+          properties: {
+            found: { type: 'BOOLEAN' },
+            box_2d: { type: 'ARRAY', items: { type: 'INTEGER' } },
+            corners: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  x: { type: 'INTEGER' },
+                  y: { type: 'INTEGER' }
+                },
+                required: ['x', 'y']
+              }
+            },
+            rotation: { type: 'INTEGER' }
+          },
+          required: ['found', 'box_2d', 'corners', 'rotation']
+        };
+
+        let lastErr = new Error('No se pudo conectar con Gemini');
+        for (const item of candidates) {
+          const url =
+            'https://generativelanguage.googleapis.com/v1beta/models/' +
+            encodeURIComponent(item.model) +
+            ':generateContent?key=' +
+            encodeURIComponent(apiKey);
+
+          const generationConfig = {
+            temperature: 0,
+            responseMimeType: 'application/json',
+            responseSchema
+          };
+          if (item.disableThinking) {
+            generationConfig.thinkingConfig = { thinkingBudget: 0 };
+          }
+
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: AI_CROP_PROMPT },
+                    { inlineData: { mimeType: 'image/jpeg', data: base64Jpeg } }
+                  ]
+                }
+              ],
+              generationConfig
+            })
+          });
+
+          if (!resp.ok) {
+            let errMsg = resp.statusText || 'Error Gemini';
+            try {
+              const errJson = await resp.json();
+              if (errJson && errJson.error && errJson.error.message) {
+                errMsg = errJson.error.message;
+              }
+            } catch (_e) {
+              // Ignore
+            }
+            if (resp.status === 401 || resp.status === 403 || /API_KEY_INVALID|API key not valid/i.test(errMsg)) {
+              const authErr = new Error('Clave de Gemini inválida');
+              authErr.isAuthError = true;
+              throw authErr;
+            }
+            lastErr = new Error(errMsg);
+            continue;
+          }
+
+          const data = await resp.json();
+          const parts =
+            data &&
+            data.candidates &&
+            data.candidates[0] &&
+            data.candidates[0].content &&
+            Array.isArray(data.candidates[0].content.parts)
+              ? data.candidates[0].content.parts
+              : [];
+          const nonThoughtParts = parts.filter((p) => p && typeof p.text === 'string' && !p.thought);
+          const pickedPart = nonThoughtParts.length > 0 ? nonThoughtParts[nonThoughtParts.length - 1] : parts[0];
+          const text = pickedPart && typeof pickedPart.text === 'string' ? pickedPart.text.trim() : '';
+          if (!text) {
+            lastErr = new Error('Respuesta vacía de Gemini');
+            continue;
+          }
+
+          const parsed = parseAIJsonText(text);
+          state.preferredGeminiModel = item.model;
+          return normalizeAICropResult(parsed);
+        }
+
+        throw lastErr;
+      }
+
+      async function callOpenAIVision(base64Jpeg, apiKey, signal) {
+        const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + apiKey
+          },
+          signal,
+          body: JSON.stringify({
+            model: 'gpt-4o-mini',
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: AI_CROP_PROMPT },
+                  {
+                    type: 'image_url',
+                    image_url: { url: 'data:image/jpeg;base64,' + base64Jpeg, detail: 'low' }
+                  }
+                ]
+              }
+            ]
+          })
+        });
+
+        if (!resp.ok) {
+          if (resp.status === 401 || resp.status === 403) {
+            const authErr = new Error('Clave de ChatGPT/OpenAI inválida');
+            authErr.isAuthError = true;
+            throw authErr;
+          }
+          throw new Error('Error OpenAI (' + resp.status + ')');
+        }
+
+        const data = await resp.json();
+        const text =
+          data &&
+          data.choices &&
+          data.choices[0] &&
+          data.choices[0].message &&
+          data.choices[0].message.content;
+        if (!text) {
+          throw new Error('Respuesta vacía de OpenAI');
+        }
+        return normalizeAICropResult(parseAIJsonText(text));
+      }
+
+      async function detectDocumentWithAI(sourceCanvas, apiKey) {
+        const base64Jpeg = await encodeCanvasForAI(sourceCanvas);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const cleanKey = apiKey.trim();
+          if (cleanKey.startsWith('sk-')) {
+            return await callOpenAIVision(base64Jpeg, cleanKey, controller.signal);
+          }
+          return await callGeminiVision(base64Jpeg, cleanKey, controller.signal);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
       async function ingestImageBlobs(filesOrBlobs) {
         const items = Array.from(filesOrBlobs || []).filter(isAcceptedImage);
         if (items.length === 0) {
@@ -4066,59 +4556,118 @@
           return;
         }
 
-        setProcessing(true, `Procesando ${items.length} ${items.length === 1 ? 'página' : 'páginas'}...`);
+        const useAI = ensureActiveAiKey();
+        setProcessing(
+          true,
+          useAI
+            ? `Recortando con IA (0/${items.length})...`
+            : `Recortando bordes (0/${items.length})...`
+        );
         await paintYield();
 
-        let added = 0;
+        const results = new Array(items.length).fill(null);
+        let nextIndex = 0;
+        let completed = 0;
         let failed = 0;
-        try {
-          for (let i = 0; i < items.length; i++) {
-            els.processingText.textContent = `Mejorando letras (${i + 1}/${items.length})...`;
-            try {
-              const file = items[i];
-              const canvas = await decodeFileToCanvas(file, MAX_WORKING_SIDE);
-              const originalBlob = await canvasToJpegBlob(canvas, 0.94);
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        let aiFallbackUsed = false;
+        let aiAuthErrorMsg = '';
 
-              const settings = defaultSettingsForMode(state.defaultMode);
-              els.processingText.textContent = `Recortando bordes (${i + 1}/${items.length})...`;
+        async function processOne(idx) {
+          try {
+            const file = items[idx];
+            const canvas = await decodeFileToCanvas(file, MAX_WORKING_SIDE);
+            const originalBlob = await canvasToJpegBlob(canvas, 0.94);
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+            const settings = defaultSettingsForMode(state.defaultMode);
+            if (useAI) {
+              try {
+                const aiRes = await detectDocumentWithAI(canvas, state.aiKey);
+                settings.corners = aiRes.corners;
+                settings.rotation = aiRes.rotation;
+              } catch (aiErr) {
+                if (aiErr && aiErr.isAuthError) {
+                  aiAuthErrorMsg = aiErr.message;
+                } else {
+                  aiFallbackUsed = true;
+                }
+                settings.corners = await runImageTask('detectCorners', imgData);
+              }
+            } else {
               settings.corners = await runImageTask('detectCorners', imgData);
-              els.processingText.textContent = `Aclarando letras (${i + 1}/${items.length})...`;
-              const enhanced = await runImageTask('process', imgData, settings);
-              const processedBlob = await rgbaToJpegBlob(
-                enhanced.data,
-                enhanced.width,
-                enhanced.height,
-                0.9
-              );
-
-              const page = {
-                id: createId(),
-                order: state.pages.length,
-                originalBlob,
-                processedBlob,
-                width: enhanced.width,
-                height: enhanced.height,
-                settings,
-                createdAt: Date.now(),
-                thumbUrl: null
-              };
-              state.pages.push(page);
-              await safeSavePage(toStorageRecord(page));
-              added++;
-            } catch (_fileErr) {
-              failed++;
             }
+
+            const enhanced = await runImageTask('process', imgData, settings);
+            const processedBlob = await rgbaToJpegBlob(
+              enhanced.data,
+              enhanced.width,
+              enhanced.height,
+              0.9
+            );
+
+            results[idx] = {
+              id: createId(),
+              order: 0,
+              originalBlob,
+              processedBlob,
+              width: enhanced.width,
+              height: enhanced.height,
+              settings,
+              createdAt: Date.now(),
+              thumbUrl: null
+            };
+          } catch (_fileErr) {
+            failed++;
+          } finally {
+            completed++;
+            els.processingText.textContent = useAI
+              ? `Recortando con IA (${completed}/${items.length})...`
+              : `Recortando bordes (${completed}/${items.length})...`;
+          }
+        }
+
+        try {
+          const workerCount = Math.min(3, items.length);
+          const workers = [];
+          for (let w = 0; w < workerCount; w++) {
+            workers.push(
+              (async () => {
+                while (true) {
+                  const idx = nextIndex++;
+                  if (idx >= items.length) break;
+                  await processOne(idx);
+                }
+              })()
+            );
+          }
+          await Promise.all(workers);
+
+          let added = 0;
+          for (let i = 0; i < results.length; i++) {
+            const page = results[i];
+            if (!page) continue;
+            page.order = state.pages.length;
+            state.pages.push(page);
+            await safeSavePage(toStorageRecord(page));
+            added++;
           }
 
           if (added > 0) {
             renderPages();
-            const baseMsg =
-              added === 1
-                ? 'Página añadida y optimizada'
-                : `${added} páginas añadidas y optimizadas`;
-            showToast(failed > 0 ? `${baseMsg} (${failed} no compatible)` : baseMsg);
+            if (aiAuthErrorMsg) {
+              syncAiUI(true);
+              showToast(`${aiAuthErrorMsg} (se usó recorte local)`);
+            } else if (aiFallbackUsed) {
+              showToast(`${added} páginas añadidas (respaldo local por red/cuota IA)`);
+            } else {
+              const suffix = useAI ? ' con IA' : '';
+              const baseMsg =
+                added === 1
+                  ? `Página recortada y optimizada${suffix}`
+                  : `${added} páginas recortadas y optimizadas${suffix}`;
+              showToast(failed > 0 ? `${baseMsg} (${failed} no compatible)` : baseMsg);
+            }
           } else if (failed > 0) {
             showToast('No se pudieron leer las imágenes seleccionadas');
           }
@@ -4595,6 +5144,52 @@
       }
 
       function bindEvents() {
+        if (els.aiStatusBtn) {
+          els.aiStatusBtn.addEventListener('click', () => {
+            const isHidden = els.aiConfigPanel && els.aiConfigPanel.classList.contains('hidden');
+            syncAiUI(isHidden);
+          });
+        }
+        if (els.saveAiKeyBtn) {
+          els.saveAiKeyBtn.addEventListener('click', () => {
+            const val = (els.aiKeyInput ? els.aiKeyInput.value : '').trim();
+            if (!val || val.length < 12) {
+              showToast('Pega una clave válida de Gemini (AIza...) o ChatGPT (sk-...)');
+              return;
+            }
+            state.aiKey = val;
+            state.preferredGeminiModel = null;
+            persistAiKey(val);
+            syncAiUI(false);
+            showToast('IA activada para recorte automático');
+          });
+        }
+        if (els.aiKeyInput && els.saveAiKeyBtn) {
+          els.aiKeyInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              els.saveAiKeyBtn.click();
+            }
+          });
+        }
+        if (els.aiKeyInput && els.saveAiKeyBtn) {
+          els.aiKeyInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              els.saveAiKeyBtn.click();
+            }
+          });
+        }
+        if (els.clearAiKeyBtn) {
+          els.clearAiKeyBtn.addEventListener('click', () => {
+            state.aiKey = '';
+            state.preferredGeminiModel = null;
+            persistAiKey('');
+            syncAiUI(true);
+            showToast('Clave IA borrada');
+          });
+        }
+
         // Direct listeners on every static multiple-gallery input
         [els.emptyGalleryInput, els.galleryInput, els.camFallbackGalleryInput].forEach((input) => {
           if (input) {
@@ -4723,6 +5318,23 @@
 
         els.autoCropBtn.addEventListener('click', async () => {
           if (!state.editor.workingImageData || !state.editor.draftSettings) return;
+          const page = state.pages.find((p) => p.id === state.editor.pageId);
+          if (ensureActiveAiKey() && page && page.originalBlob) {
+            els.editorBusy.classList.remove('hidden');
+            try {
+              const canvas = await decodeFileToCanvas(page.originalBlob, 1024);
+              const aiRes = await detectDocumentWithAI(canvas, state.aiKey);
+              state.editor.draftSettings.corners = aiRes.corners;
+              state.editor.draftSettings.rotation = aiRes.rotation;
+              if (cropOverlay) cropOverlay.setCorners(aiRes.corners);
+              showToast('Bordes detectados con IA');
+              return;
+            } catch (_err) {
+              // Fall back cleanly to local detector
+            } finally {
+              els.editorBusy.classList.add('hidden');
+            }
+          }
           const detected = await runImageTask('detectCorners', state.editor.workingImageData);
           state.editor.draftSettings.corners = detected;
           if (cropOverlay) cropOverlay.setCorners(detected);
@@ -4834,6 +5446,8 @@
       }
 
       async function init() {
+        state.aiKey = loadAiKey();
+        syncAiUI();
         initWorker();
         bindEvents();
         registerServiceWorker();
